@@ -1,8 +1,13 @@
-"""Tiny schema upgrader for columns added after launch. `create_all` makes new tables but never alters old ones.
+"""Schema migrations, run on every startup.
 
-Swap for Alembic once there is production data worth protecting.
+Alembic owns the schema (backend/migrations). Databases created before Alembic was added are first brought
+up to the baseline with the small column patcher below, then stamped, so they carry on from there.
 """
 
+from pathlib import Path
+
+from alembic import command
+from alembic.config import Config
 from sqlalchemy import inspect, text
 from sqlalchemy.engine import Engine
 
@@ -22,9 +27,9 @@ NEW_COLUMNS = {
 }
 
 
-def upgrade(engine: Engine) -> None:
+def _legacy_upgrade(engine: Engine) -> None:
     insp = inspect(engine)
-    with engine.begin() as conn:
+    with (engine.begin() if isinstance(engine, Engine) else _same(engine)) as conn:
         for table, columns in NEW_COLUMNS.items():
             if not insp.has_table(table):
                 continue
@@ -32,3 +37,35 @@ def upgrade(engine: Engine) -> None:
             for name, ddl in columns:
                 if name not in have:
                     conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {name} {ddl}"))
+
+
+ALEMBIC_INI = Path(__file__).resolve().parent.parent / "alembic.ini"
+
+
+def run_migrations(engine: Engine) -> None:
+    from .db import Base
+
+    insp = inspect(engine)
+    pre_alembic = insp.has_table("users") and not insp.has_table("alembic_version")
+    cfg = Config(str(ALEMBIC_INI))
+    with engine.begin() as connection:
+        cfg.attributes["connection"] = connection
+        if pre_alembic:
+            # Tables from before Alembic: add what's missing, then record that the baseline is in place.
+            Base.metadata.create_all(bind=connection)
+            _legacy_upgrade(connection)
+            command.stamp(cfg, "0001")
+        command.upgrade(cfg, "head")
+
+
+class _same:
+    """Lets _legacy_upgrade run on a connection that's already inside a transaction."""
+
+    def __init__(self, conn):
+        self.conn = conn
+
+    def __enter__(self):
+        return self.conn
+
+    def __exit__(self, *exc):
+        return False

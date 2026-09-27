@@ -5,6 +5,7 @@ Run from the backend folder: python seed.py  (use --reset to wipe the demo accou
 """
 
 import json
+import os
 import sys
 from datetime import date, timedelta
 
@@ -26,6 +27,9 @@ def gstin(first14: str) -> str:
 
 
 def main() -> None:
+    if os.getenv("SEED_DEMO", "true").lower() in ("0", "false", "no"):
+        print("SEED_DEMO is off: not creating the demo business.")
+        return
     db = SessionLocal()
     existing = db.query(User).filter_by(email=EMAIL).first()
     if existing and "--reset" not in sys.argv:

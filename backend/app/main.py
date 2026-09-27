@@ -1,3 +1,5 @@
+import logging
+import os
 from pathlib import Path
 
 from fastapi import APIRouter, FastAPI, HTTPException
@@ -6,13 +8,15 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
 
 from .config import CORS_ORIGINS, FRONTEND_DIST
-from .db import Base, SessionLocal, engine
-from .migrate import upgrade
+from .db import SessionLocal, engine
+from .migrate import run_migrations
 from .services.accounting import backfill
 from .routers import accounts, audit, auth, bank, gst, gstin, business, expenses, invoices, items, journals, parties, payments, reports, team
 
-Base.metadata.create_all(bind=engine)
-upgrade(engine)
+if engine.dialect.name == "sqlite" and os.getenv("RENDER"):
+    logging.getLogger("bahi").warning(
+        "Running on SQLite inside the container: all data is lost on restart. Set DATABASE_URL to PostgreSQL.")
+run_migrations(engine)
 with SessionLocal() as _db:
     backfill(_db)
 
@@ -32,7 +36,7 @@ for module in (auth, business, parties, items, invoices, payments, expenses, rep
 
 @api.get("/health", tags=["meta"])
 def health():
-    return {"ok": True}
+    return {"ok": True, "database": engine.dialect.name}
 
 
 api.include_router(reports.public)

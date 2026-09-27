@@ -3,7 +3,8 @@ import tempfile
 
 # Must run before anything imports the app: the engine is created from DATABASE_URL at import time.
 # (conftest.py loads before every test module, so this is the one safe place.)
-os.environ["DATABASE_URL"] = f"sqlite:///{tempfile.mkdtemp()}/test.db"
+# Set TEST_DATABASE_URL to run the suite against PostgreSQL (use an empty, throwaway database).
+os.environ["DATABASE_URL"] = os.environ.get("TEST_DATABASE_URL") or f"sqlite:///{tempfile.mkdtemp()}/test.db"
 
 import pytest
 

@@ -38,20 +38,49 @@ Bahi falls through to the next model when one is unavailable or busy.
 Without a key everything else works: CSV/Excel statements are read directly, and suggestions come from your
 booking history, party names and bank rules.
 
-## Deploy (free, on Render)
+## Deploy (free): Render + Neon PostgreSQL
 
-The repo is ready for [Render](https://render.com)'s free plan: one Docker service that runs the API and serves the web app.
+The app runs on [Render](https://render.com)'s free plan and keeps its data in [Neon](https://neon.com)'s
+free PostgreSQL. The app server holds no data, so Render putting it to sleep loses nothing.
 
-1. Sign up at render.com with GitHub, and give Render access to this repo.
-2. **New → Blueprint** → pick `Akshat577/bahi`. Render reads `render.yaml`.
-3. Paste your Gemini key when asked for `GEMINI_API_KEY` (leave it empty to keep AI off), then **Apply**.
-4. The first build takes about 5 minutes. Your link is `https://bahi-XXXX.onrender.com`.
+**1. Database (Neon, free):** 0.5 GB, 100 compute-hours a month, 6-hour point-in-time restore, no expiry.
+   Sign up at neon.com, create a project in **AWS Singapore** (next to Render's Singapore region) and copy
+   the connection string (`postgresql://...neon.tech/neondb?sslmode=require`).
 
-Every push to `main` redeploys. On the free plan:
-- The service sleeps after 15 minutes without visitors; the next visit takes about a minute to wake it.
-- The database is a file inside the container, so it **resets on every restart or deploy**. The demo
-  business is re-created on each start, so the demo logins always work. Anything visitors add is temporary.
-  For data that lasts, add a Postgres database (Render has a free one for 30 days) and set `DATABASE_URL`.
+**2. App (Render, free):** render.com → **New → Blueprint** → this repo. When asked, paste:
+   - `DATABASE_URL`: the Neon connection string
+   - `GEMINI_API_KEY`, `GSTIN_API_KEY`: optional
+   - `SEED_DEMO`: `true` to include the demo business (good for showing it off), `false` for real use only
+
+   Check it's on PostgreSQL: `https://<your-app>.onrender.com/api/health` shows `"database": "postgresql"`.
+
+**3. Move existing data (optional):** copy a local database into the new, empty one:
+
+```bash
+cd backend
+.venv/bin/python scripts/copy_database.py sqlite:///./bahi.db "postgresql://...neon.tech/neondb?sslmode=require"
+```
+
+It creates the tables, copies every row, and checks the counts match.
+
+**4. Backups (free):** add a GitHub secret `DATABASE_URL` (repo → Settings → Secrets and variables →
+Actions). `.github/workflows/backup.yml` then saves a `pg_dump` every night, kept 30 days; run it any time from
+the Actions tab. Neon also keeps 6 hours of history for undoing a mistake.
+
+Free-plan limits: the app sleeps after 15 minutes idle (the next visit takes about a minute); Neon pauses an
+idle database and wakes it on the next query. Both upgrade in place when you outgrow them; nothing to migrate.
+
+## Database migrations
+
+The schema is managed by Alembic (`backend/migrations`) and upgraded automatically on startup. After changing
+`app/models.py`, add a migration and commit it:
+
+```bash
+cd backend && .venv/bin/alembic revision --autogenerate -m "what changed"
+```
+
+`tests/test_migrations.py` fails if the models and migrations disagree. To run the tests against PostgreSQL:
+`TEST_DATABASE_URL=postgresql://localhost/empty_db .venv/bin/python -m pytest`.
 
 ## What's in it
 
@@ -185,7 +214,6 @@ real. `DATABASE_URL` takes any SQLAlchemy URL, so Postgres works too (install `p
 - No financial-year closing entries. Periods can be locked, but books run continuously and profit carries into the balance sheet.
 - No depreciation schedules, TDS/TCS or cost centres.
 - Money is stored as floats rounded to 2 decimals. Move to integer paise or `Numeric` before production.
-- Migrations are a small startup script (`app/migrate.py`) that only adds columns. Move to Alembic before running with real data.
 - Team members are added with a password shown once; there's no email invitation or password reset by email yet.
 - No e-invoice (IRN) or e-way bill. Both need a GST Suvidha Provider (GSP) partner.
 - No GSTR-3B yet. GSTR-1 and 2B cover sales and input credit, so 3B is mostly a summary of the two.
