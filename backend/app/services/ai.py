@@ -6,7 +6,7 @@ import logging
 
 from pydantic import BaseModel
 
-from ..config import GEMINI_API_KEY, GEMINI_MODEL
+from ..config import GEMINI_API_KEY, GEMINI_MODELS
 
 log = logging.getLogger(__name__)
 
@@ -28,8 +28,12 @@ def _client():
     return genai.Client(api_key=GEMINI_API_KEY)
 
 
+# Models that told us they aren't available to this key; skipped until the API restarts.
+_unavailable: set[str] = set()
+
+
 def _generate(contents: list, schema, thinking: bool = True):
-    from google.genai import types
+    from google.genai import errors, types
 
     config = types.GenerateContentConfig(
         response_mime_type="application/json",
@@ -38,17 +42,33 @@ def _generate(contents: list, schema, thinking: bool = True):
         **({} if thinking else {"thinking_config": types.ThinkingConfig(thinking_budget=0)}),
     )
     client = _client()
-    try:
-        response = client.models.generate_content(model=GEMINI_MODEL, contents=contents, config=config)
-    except Exception as e:  # network, quota, bad key
-        log.warning("Gemini call failed: %s", e)
-        raise AIError(f"AI service error: {e}") from e
-    if response.parsed is not None:
-        return response.parsed
-    try:
-        return json.loads(response.text or "")
-    except json.JSONDecodeError as e:
-        raise AIError("AI returned an unreadable answer") from e
+    busy = False
+    for model in [m for m in GEMINI_MODELS if m not in _unavailable]:
+        try:
+            response = client.models.generate_content(model=model, contents=contents, config=config)
+        except errors.APIError as e:
+            log.warning("Gemini %s failed: %s %s", model, e.code, e.message)
+            if e.code == 404:  # retired, or not offered to this key
+                _unavailable.add(model)
+                continue
+            if e.code in (429, 500, 503, 504):  # busy or rate-limited: try the next model
+                busy = True
+                continue
+            if e.code in (400, 401, 403) and "key" in (e.message or "").lower():
+                raise AIError("The Gemini API key was rejected. Check GEMINI_API_KEY in backend/.env.") from e
+            raise AIError(f"The AI service returned an error ({e.code}). Try again, or upload the CSV/Excel statement.") from e
+        except Exception as e:  # network trouble
+            log.warning("Gemini %s failed: %s", model, e)
+            raise AIError("Couldn't reach the AI service. Check the internet connection and try again.") from e
+        if response.parsed is not None:
+            return response.parsed
+        try:
+            return json.loads(response.text or "")
+        except json.JSONDecodeError as e:
+            raise AIError("AI returned an unreadable answer. Try again.") from e
+    if busy:
+        raise AIError("The AI service is busy right now. Try again in a minute, or upload the CSV/Excel version of the statement.")
+    raise AIError(f"None of the configured AI models ({', '.join(GEMINI_MODELS)}) is available for this API key. Set GEMINI_MODEL in backend/.env.")
 
 
 # --- statement extraction ---

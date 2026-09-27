@@ -20,8 +20,11 @@ to `backend/.env` (copy `.env.example` first) and restart the API:
 
 ```
 GEMINI_API_KEY=your-key
-GEMINI_MODEL=gemini-2.5-flash
+GEMINI_MODEL=gemini-2.5-flash,gemini-3.8-flash,gemini-3.5-flash
 ```
+
+`GEMINI_MODEL` is a list tried in order. Google no longer offers `gemini-2.5-flash` to newer API keys, so
+Bahi falls through to the next model when one is unavailable or busy.
 
 Without a key everything else works: CSV/Excel statements are read directly, and suggestions come from your
 booking history, party names and bank rules.
