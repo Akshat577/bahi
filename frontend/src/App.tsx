@@ -16,6 +16,9 @@ const Team = lazy(() => import("./pages/Team"));
 const Tally = lazy(() => import("./pages/Tally"));
 const Clients = lazy(() => import("./pages/Clients"));
 const AuthPage = lazy(() => import("./pages/Auth").then((m) => ({ default: m.AuthPage })));
+const ForgotPassword = lazy(() => import("./pages/Auth").then((m) => ({ default: m.ForgotPassword })));
+const ResetPassword = lazy(() => import("./pages/Auth").then((m) => ({ default: m.ResetPassword })));
+const VerifyEmail = lazy(() => import("./pages/Auth").then((m) => ({ default: m.VerifyEmail })));
 const Dashboard = lazy(() => import("./pages/Dashboard"));
 const Expenses = lazy(() => import("./pages/Expenses"));
 const InvoiceForm = lazy(() => import("./pages/InvoiceForm"));
@@ -56,6 +59,9 @@ export default function App() {
       <Route path="/" element={<Landing />} />
       <Route path="/login" element={<AuthPage mode="login" />} />
       <Route path="/register" element={<AuthPage mode="register" />} />
+      <Route path="/forgot-password" element={<ForgotPassword />} />
+      <Route path="/reset-password" element={<ResetPassword />} />
+      <Route path="/verify-email" element={<VerifyEmail />} />
       <Route path="/app" element={<RequireAuth><Layout /></RequireAuth>}>
         <Route index element={<Dashboard />} />
         <Route path="parties" element={<Parties />} />

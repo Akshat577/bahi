@@ -39,6 +39,10 @@ class RateLimit:
         with self._lock:
             self._hits[key].append(time.monotonic())
 
+    def reset_key(self, key: str) -> None:
+        with self._lock:
+            self._hits.pop(key, None)
+
     def reset(self) -> None:
         with self._lock:
             self._hits.clear()
@@ -47,4 +51,6 @@ class RateLimit:
 FAILED_LOGIN = RateLimit(10, 15 * 60, "failed login attempts")  # per email and per IP
 REGISTER = RateLimit(10, 60 * 60, "sign-ups from this network")  # per IP
 GSTIN_LOOKUP = RateLimit(60, 60 * 60, "GSTIN lookups")  # per business: they spend paid credits
+FORGOT_PASSWORD = RateLimit(5, 60 * 60, "password reset requests")  # per email and per IP
+VERIFY_RESEND = RateLimit(5, 60 * 60, "verification emails")  # per user
 STATEMENT_IMPORT = RateLimit(30, 60 * 60, "statement imports")  # per business: AI reads cost money

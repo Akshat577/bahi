@@ -41,7 +41,7 @@ def test_statement_upload_is_capped(client):
 
 def test_tokens_from_before_a_password_change_are_rejected(client):
     old_token = client.headers["Authorization"]
-    new = client.post("/api/auth/password", json={"current_password": "secret1", "new_password": "another1"}).json()
+    new = client.post("/api/auth/password", json={"current_password": "secret123", "new_password": "another123"}).json()
     assert TestClient(app, headers={"Authorization": old_token}).get("/api/parties").status_code == 401
     assert (
         TestClient(app, headers={"Authorization": f"Bearer {new['access_token']}"}).get("/api/parties").status_code

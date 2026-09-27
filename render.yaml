@@ -21,5 +21,11 @@ services:
         sync: false           # Render asks for it during setup; never stored in the repo
       - key: GSTIN_API_KEY
         sync: false           # optional: free key from gstinapi.in, fills party details from a GSTIN
+      - key: GOOGLE_CLIENT_ID
+        sync: false           # optional: "Continue with Google" (not secret, but set per deployment)
+      - key: BREVO_API_KEY
+        sync: false           # optional: sends password-reset and confirmation emails
+      - key: MAIL_FROM
+        sync: false           # the verified Brevo sender address
       - key: GEMINI_MODEL
         value: gemini-2.5-flash,gemini-3.8-flash,gemini-3.7-flash,gemini-3.6-flash,gemini-3.5-flash,gemini-flash-latest   # tried in order

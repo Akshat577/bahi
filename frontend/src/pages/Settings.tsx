@@ -196,9 +196,9 @@ function ChangePassword() {
       <h2 className="flex items-center gap-2 font-semibold text-slate-900"><KeyRound className="size-4 text-slate-400" /> Your password</h2>
       <form className="mt-3 space-y-3" onSubmit={(e) => { e.preventDefault(); save(); }}>
         <Field label="Current password"><Input type="password" autoComplete="current-password" value={form.current_password} onChange={(e) => { setDone(false); setForm({ ...form, current_password: e.target.value }); }} /></Field>
-        <Field label="New password" hint="At least 6 characters"><Input type="password" autoComplete="new-password" minLength={6} value={form.new_password} onChange={(e) => { setDone(false); setForm({ ...form, new_password: e.target.value }); }} /></Field>
+        <Field label="New password" hint="At least 8 characters. Signed up with Google? Use “Forgot password” on the login page to set one."><Input type="password" autoComplete="new-password" minLength={8} value={form.new_password} onChange={(e) => { setDone(false); setForm({ ...form, new_password: e.target.value }); }} /></Field>
         <div className="flex items-center gap-3">
-          <Button type="submit" loading={saving} disabled={!form.current_password || form.new_password.length < 6}>Change password</Button>
+          <Button type="submit" loading={saving} disabled={!form.current_password || form.new_password.length < 8}>Change password</Button>
           {done && <span className="flex items-center gap-1 text-sm text-emerald-600"><CheckCircle2 className="size-4" /> Changed</span>}
         </div>
         <ErrorNote message={error} />

@@ -1,6 +1,7 @@
 from datetime import UTC, date, datetime
 
 from sqlalchemy import JSON, ForeignKey, Index, String, Text, UniqueConstraint
+from sqlalchemy import false as sa_false
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from .db import Base
@@ -19,6 +20,9 @@ class User(Base):
     password_hash: Mapped[str] = mapped_column(String(255))
     # Bumped on password change; tokens carry it, so older tokens stop working.
     token_version: Mapped[int] = mapped_column(default=0, server_default="0")
+    email_verified: Mapped[bool] = mapped_column(default=False, server_default=sa_false())
+    # Google's stable account id, once the user has signed in with Google.
+    google_sub: Mapped[str | None] = mapped_column(String(255), unique=True, index=True, default=None)
     created_at: Mapped[datetime] = mapped_column(default=utcnow)
 
     business: Mapped["Business"] = relationship(back_populates="owner", uselist=False, cascade="all, delete-orphan")

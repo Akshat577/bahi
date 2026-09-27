@@ -9,7 +9,7 @@ os.environ["RATE_LIMITS"] = "off"  # tests register many users from one address;
 
 import pytest
 
-from app.services import ai, gstin_lookup
+from app.services import ai, gstin_lookup, mail
 
 
 @pytest.fixture(autouse=True)
@@ -17,3 +17,4 @@ def no_real_ai(monkeypatch):
     """Tests never call Gemini, even when a key is configured. Tests that exercise AI stub it themselves."""
     monkeypatch.setattr(ai, "available", lambda: False)
     monkeypatch.setattr(gstin_lookup, "GSTIN_API_KEY", "")  # and never spend real GSTIN lookup credits
+    monkeypatch.setattr(mail, "BREVO_API_KEY", "")  # and never email the made-up test addresses

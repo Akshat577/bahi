@@ -1,9 +1,11 @@
 import {
-  BarChart3, Building2, FileCheck2, FileText, History, Landmark, LayoutDashboard, LogOut, Menu, Package, Plus, Receipt, Settings, ShoppingCart, Undo2, UserCog, Users, Lock, Wallet, X, ClipboardList, Briefcase, ArrowRightLeft,
+  BarChart3, Building2, FileCheck2, FileText, History, Landmark, LayoutDashboard, LogOut, Menu, Package, Plus, Receipt, Settings, ShoppingCart, Undo2, UserCog, Users, Lock, Wallet, X, ClipboardList, Briefcase, ArrowRightLeft, MailWarning,
 } from "lucide-react";
 import { useState } from "react";
 import { Link, NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
+import { api } from "../lib/api";
 import { useAuth } from "../lib/auth";
+import { useFetch } from "../lib/hooks";
 import { fmtDate } from "../lib/format";
 import type { Area } from "../lib/types";
 import Logo from "./Logo";
@@ -43,6 +45,33 @@ const NAV: { heading?: string; items: NavItem[] }[] = [
     { to: "/app/settings", label: "Settings", icon: Settings, area: "settings" },
   ] },
 ];
+
+/** Until the address is confirmed, a forgotten password can't be recovered safely, so ask once per session. */
+function VerifyBanner() {
+  const [hidden, setHidden] = useState(() => { try { return sessionStorage.getItem("bahi_verify_hidden") === "1"; } catch { return false; } });
+  const [status, setStatus] = useState<string | null>(null);
+  const { data: options } = useFetch(() => api<{ email: boolean }>("/auth/options"));
+  if (hidden || !options?.email) return null;
+  const resend = async () => {
+    setStatus("Sending…");
+    try {
+      await api("/auth/verify-email/resend", { method: "POST" });
+      setStatus("Sent. Check your inbox (and spam).");
+    } catch (e) {
+      setStatus((e as Error).message);
+    }
+  };
+  return (
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-amber-200 bg-amber-50 px-4 py-2 text-sm text-amber-900 lg:px-8">
+      <MailWarning className="size-4 shrink-0" />
+      <span>Please confirm your email address using the link we sent you, so you can reset your password if you ever forget it.</span>
+      {status ? <span className="font-medium">{status}</span> : <button className="font-medium underline" onClick={resend}>Resend email</button>}
+      <button className="ml-auto text-amber-700 hover:text-amber-900" aria-label="Hide" onClick={() => { try { sessionStorage.setItem("bahi_verify_hidden", "1"); } catch { /* storage blocked */ } setHidden(true); }}>
+        <X className="size-4" />
+      </button>
+    </div>
+  );
+}
 
 export default function Layout() {
   const { user, business, me, can, logout, switchBusiness } = useAuth();
@@ -144,6 +173,7 @@ export default function Layout() {
           </>
         )}
       </header>
+      {user && !user.email_verified && <VerifyBanner />}
       <main className="mx-auto max-w-7xl px-4 py-6 lg:px-8">
         {/* Re-mount pages when the business changes so nothing shows the previous business's data. */}
         <Outlet key={business?.id} />

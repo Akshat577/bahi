@@ -3,6 +3,8 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_serializer
 
+from .config import PASSWORD_MIN_LENGTH
+
 InvoiceType = Literal["sale", "purchase", "estimate", "credit_note", "debit_note"]
 PartyType = Literal["customer", "supplier"]
 PaymentMode = Literal["cash", "upi", "bank", "cheque", "card"]
@@ -18,7 +20,7 @@ class ORM(BaseModel):
 class RegisterIn(BaseModel):
     name: str = Field(min_length=1, max_length=100)
     email: str = Field(pattern=r"^[^@\s]+@[^@\s]+\.[^@\s]+$", max_length=255)
-    password: str = Field(min_length=6, max_length=128)
+    password: str = Field(min_length=PASSWORD_MIN_LENGTH, max_length=128)
     business_name: str = Field(min_length=1, max_length=200)
 
 
@@ -31,6 +33,7 @@ class UserOut(ORM):
     id: int
     name: str
     email: str
+    email_verified: bool = False
 
 
 class TokenOut(BaseModel):

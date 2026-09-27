@@ -253,6 +253,27 @@ Always do the first import into a test company or a backup.
 - Edits that change nothing are not logged. The API has no way to edit or delete log entries.
 - Stock changes caused by invoices appear on the invoice's entry, not as separate item edits.
 
+## Sign-in and account recovery
+
+- **Passwords:** at least 8 characters, hashed with PBKDF2-SHA256 (390k rounds). Failed logins and
+  sign-ups are rate limited.
+- **Sessions:** 72-hour tokens. Changing or resetting a password signs out every other session.
+- **Forgot password:** emails a link that works once, for 30 minutes.
+  - The reply is the same whether or not the account exists, so nobody learns who uses Bahi.
+  - Links are signed with a key separate from login tokens, and store nothing in the database. A reset link
+    dies when the password changes.
+- **Email confirmation:** sent at sign-up. Unconfirmed users see a banner with "Resend".
+- **Continue with Google:** the server verifies Google's ID token itself (signature, audience, issuer,
+  expiry, verified email).
+  - An existing account with the same email is linked, so team members and CAs keep their access.
+  - A new person is asked for a business name.
+  - Google-only users can set a password later through "Forgot password".
+- **Setup:**
+  - Email needs `BREVO_API_KEY` and `MAIL_FROM` (a sender verified in Brevo). Without them, links are
+    written to the server log.
+  - Google needs `GOOGLE_CLIENT_ID`, with the site's address under the OAuth client's
+    *Authorised JavaScript origins*.
+
 ## Configuration
 
 Copy `backend/.env.example` to `backend/.env` for local development. In production (`APP_ENV=production`,
@@ -268,6 +289,9 @@ which the Docker image sets):
 | `CORS_ORIGINS` | Only if the frontend is served from a different domain than the API. |
 | `GEMINI_API_KEY` or `GEMINI_BACKEND=vertex` | AI. Use a billed project for real data; Vertex takes a service account (see `.env.example`). |
 | `GSTIN_API_KEY` | GSTIN autofill. |
+| `BREVO_API_KEY`, `MAIL_FROM` | Password-reset and confirmation emails. |
+| `GOOGLE_CLIENT_ID` | "Continue with Google". |
+| `APP_URL` | The site's address for emailed links (defaults to Render's URL). |
 
 Limits: 10 failed logins per email or IP per 15 minutes, 10 sign-ups per IP per hour, 60 GSTIN lookups and
 30 statement imports per business per hour, 15 MB statements, 50,000 rows. They're kept in memory per server
@@ -278,7 +302,8 @@ process; with several servers, move them to Redis.
 - No financial-year closing entries. Periods can be locked, but books run continuously and profit carries into the balance sheet.
 - No depreciation schedules, TDS/TCS or cost centres.
 - Money is stored as floats rounded to 2 decimals. Move to integer paise or `Numeric` before production.
-- Team members are added with a password shown once; there's no email invitation or password reset by email yet.
+- Team members are added with a password shown once; there's no email invitation yet (they can use "Forgot password").
+- No two-step login (authenticator app) yet.
 - No e-invoice (IRN) or e-way bill. Both need a GST Suvidha Provider (GSP) partner.
 - No GSTR-3B yet. GSTR-1 and 2B cover sales and input credit, so 3B is mostly a summary of the two.
 - Unlinked payments reduce the party balance but aren't auto-allocated to specific invoices.

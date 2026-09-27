@@ -13,7 +13,7 @@ jobs:
         image: postgres:17
         env:
           POSTGRES_USER: bahi
-          POSTGRES_PASSWORD: bahi
+          POSTGRES_HOST_AUTH_METHOD: trust  # throwaway test container, only reachable inside the CI runner
           POSTGRES_DB: bahi_test
         ports: ["5432:5432"]
         options: >-
@@ -36,7 +36,7 @@ jobs:
       - name: Tests (PostgreSQL)
         run: python -m pytest -q
         env:
-          TEST_DATABASE_URL: postgresql://bahi:bahi@localhost:5432/bahi_test
+          TEST_DATABASE_URL: postgresql://bahi@localhost:5432/bahi_test
 
   frontend:
     runs-on: ubuntu-latest

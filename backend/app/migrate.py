@@ -47,19 +47,35 @@ def run_migrations(engine: Engine) -> bool:
     from .db import Base
 
     cfg = Config(str(ALEMBIC_INI))
-    with engine.begin() as connection:
-        if connection.dialect.name == "postgresql":
-            # Several instances may start at once; only one migrates, the rest wait and then find nothing to do.
-            connection.execute(text("SELECT pg_advisory_xact_lock(7272727)"))
-        insp = inspect(connection)
-        pre_alembic = insp.has_table("users") and not insp.has_table("alembic_version")
-        cfg.attributes["connection"] = connection
-        if pre_alembic:
-            # Tables from before Alembic: add what's missing, then record that the baseline is in place.
-            Base.metadata.create_all(bind=connection)
-            _legacy_upgrade(connection)
-            command.stamp(cfg, "0001")
-        command.upgrade(cfg, "head")
+    with engine.connect() as connection:
+        sqlite = connection.dialect.name == "sqlite"
+        if sqlite:
+            # SQLite changes some things by rebuilding a table (copy, drop, rename). With foreign keys on,
+            # the drop cascades deletes to every row pointing at that table, e.g. all businesses when `users`
+            # is rebuilt. So they're off while migrating (SQLite only allows that outside a transaction),
+            # checked before committing, and on again afterwards.
+            connection.exec_driver_sql("PRAGMA foreign_keys=OFF")
+            connection.commit()
+        try:
+            with connection.begin():
+                if connection.dialect.name == "postgresql":
+                    # Several instances may start at once; only one migrates, the rest wait and find nothing to do.
+                    connection.execute(text("SELECT pg_advisory_xact_lock(7272727)"))
+                insp = inspect(connection)
+                pre_alembic = insp.has_table("users") and not insp.has_table("alembic_version")
+                cfg.attributes["connection"] = connection
+                if pre_alembic:
+                    # Tables from before Alembic: add what's missing, then record that the baseline is in place.
+                    Base.metadata.create_all(bind=connection)
+                    _legacy_upgrade(connection)
+                    command.stamp(cfg, "0001")
+                command.upgrade(cfg, "head")
+                if sqlite and (broken := connection.exec_driver_sql("PRAGMA foreign_key_check").fetchall()):
+                    raise RuntimeError(f"Migration left rows pointing at nothing, rolled back: {broken[:5]}")
+        finally:
+            if sqlite:
+                connection.exec_driver_sql("PRAGMA foreign_keys=ON")
+                connection.commit()
     return pre_alembic
 
 

@@ -5,6 +5,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
+from ..config import PASSWORD_MIN_LENGTH
 from ..db import get_db
 from ..models import Business, Membership, User
 from ..security import get_business, hash_password
@@ -30,7 +31,7 @@ class MemberIn(BaseModel):
     name: str = Field(min_length=1, max_length=100)
     email: str = Field(pattern=r"^[^@\s]+@[^@\s]+\.[^@\s]+$", max_length=255)
     role: str
-    password: str | None = Field(default=None, min_length=6, max_length=128)
+    password: str | None = Field(default=None, min_length=PASSWORD_MIN_LENGTH, max_length=128)
 
 
 class MemberAdded(BaseModel):

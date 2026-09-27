@@ -14,7 +14,7 @@ from app.services.gst import compute_invoice  # noqa: E402
 def client():
     c = TestClient(app)
     email = f"u{os.urandom(4).hex()}@x.com"
-    r = c.post("/api/auth/register", json={"name": "A", "email": email, "password": "secret1", "business_name": "B"})
+    r = c.post("/api/auth/register", json={"name": "A", "email": email, "password": "secret123", "business_name": "B"})
     assert r.status_code == 201
     c.headers["Authorization"] = f"Bearer {r.json()['access_token']}"
     c.put("/api/business", json={"name": "B", "state": "29-Karnataka"}).raise_for_status()
@@ -122,7 +122,7 @@ def test_businesses_are_isolated(client):
     party = client.post("/api/parties", json={"name": "Mine"}).json()
     other = TestClient(app)
     tok = other.post(
-        "/api/auth/register", json={"name": "O", "email": "other@x.com", "password": "secret1", "business_name": "O"}
+        "/api/auth/register", json={"name": "O", "email": "other@x.com", "password": "secret123", "business_name": "O"}
     ).json()["access_token"]
     other.headers["Authorization"] = f"Bearer {tok}"
     assert other.get(f"/api/parties/{party['id']}").status_code == 404
@@ -196,7 +196,7 @@ def test_audit_is_per_business(client):
     other = TestClient(app)
     tok = other.post(
         "/api/auth/register",
-        json={"name": "O", "email": "audit-other@x.com", "password": "secret1", "business_name": "O"},
+        json={"name": "O", "email": "audit-other@x.com", "password": "secret123", "business_name": "O"},
     ).json()["access_token"]
     other.headers["Authorization"] = f"Bearer {tok}"
     assert _audit(other)["total"] == 0

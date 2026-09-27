@@ -13,6 +13,8 @@ interface AuthState {
   can: (area: Area, level?: Level) => boolean;
   login: (email: string, password: string) => Promise<void>;
   register: (data: { name: string; email: string; password: string; business_name: string }) => Promise<void>;
+  /** Start a session from a token the server just issued (Google sign-in, password reset). */
+  signInWithToken: (token: string) => Promise<void>;
   logout: () => void;
   refresh: () => Promise<void>;
   switchBusiness: (id: number) => Promise<void>;
@@ -60,6 +62,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     await refresh();
   };
 
+  const signInWithToken = async (token: string) => {
+    setToken(token);
+    setBusinessId(null);
+    await refresh();
+  };
+
   const logout = () => {
     setToken(null);
     setBusinessId(null);
@@ -77,7 +85,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   };
 
   return (
-    <AuthContext.Provider value={{ user: me?.user ?? null, business: me?.business ?? null, me, loading, can, login, register, logout, refresh, switchBusiness }}>
+    <AuthContext.Provider value={{ user: me?.user ?? null, business: me?.business ?? null, me, loading, can, login, register, signInWithToken, logout, refresh, switchBusiness }}>
       {children}
     </AuthContext.Provider>
   );

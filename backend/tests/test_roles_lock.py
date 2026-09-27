@@ -14,7 +14,7 @@ def _login(email, password):
     return c
 
 
-def _member(owner, role, password="secret1"):
+def _member(owner, role, password="secret123"):
     email = f"{role}-{os.urandom(3).hex()}@x.com"
     r = owner.post("/api/team", json={"name": role.title(), "email": email, "role": role, "password": password})
     assert r.status_code == 201, r.text
@@ -83,7 +83,7 @@ def test_switching_businesses(client):
         json={
             "name": "O2",
             "email": f"o2-{os.urandom(3).hex()}@x.com",
-            "password": "secret1",
+            "password": "secret123",
             "business_name": "Second",
         },
     ).json()
@@ -123,16 +123,16 @@ def test_team_rules(client):
 def test_password_change(client):
     email = client.get("/api/auth/me").json()["user"]["email"]
     assert (
-        client.post("/api/auth/password", json={"current_password": "wrong", "new_password": "newpass1"}).status_code
+        client.post("/api/auth/password", json={"current_password": "wrong", "new_password": "newpass123"}).status_code
         == 400
     )
-    other_session = _login(email, "secret1")
-    r = client.post("/api/auth/password", json={"current_password": "secret1", "new_password": "newpass1"})
+    other_session = _login(email, "secret123")
+    r = client.post("/api/auth/password", json={"current_password": "secret123", "new_password": "newpass123"})
     assert r.status_code == 200
     assert other_session.get("/api/auth/me").status_code == 401  # every other session is signed out
     client.headers["Authorization"] = f"Bearer {r.json()['access_token']}"  # this one continues
     assert client.get("/api/auth/me").status_code == 200
-    _login(email, "newpass1")
+    _login(email, "newpass123")
 
 
 def test_period_lock(client):

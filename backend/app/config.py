@@ -44,3 +44,14 @@ FRONTEND_DIST = os.getenv("FRONTEND_DIST", "")
 GSTIN_API_KEY = os.getenv("GSTIN_API_KEY", "")
 GSTIN_API_URL = os.getenv("GSTIN_API_URL", "https://www.gstinapi.in/v1/gstin/")
 CORS_ORIGINS = [o.strip() for o in os.getenv("CORS_ORIGINS", "http://localhost:5173").split(",") if o.strip()]
+
+# Public address of the web app, used in emailed links. Render sets RENDER_EXTERNAL_URL itself.
+APP_URL = (os.getenv("APP_URL") or os.getenv("RENDER_EXTERNAL_URL") or CORS_ORIGINS[0]).rstrip("/")
+PASSWORD_MIN_LENGTH = 8
+# "Continue with Google": an OAuth client ID (Google Cloud Console → Credentials → Web application).
+GOOGLE_CLIENT_ID = os.getenv("GOOGLE_CLIENT_ID", "")
+# Email for password resets and address verification, via Brevo (free: 300/day). Without a key, links are
+# only written to the server log, which is enough for local development.
+BREVO_API_KEY = os.getenv("BREVO_API_KEY", "")
+MAIL_FROM = os.getenv("MAIL_FROM", "")
+MAIL_FROM_NAME = os.getenv("MAIL_FROM_NAME", "Bahi")

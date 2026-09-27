@@ -209,12 +209,12 @@ def test_bank_permissions_and_lock(client):
     acc, bank, *_ = _setup(client)
     _upload(client, bank["id"])
     team = client.post(
-        "/api/team", json={"name": "S", "email": "bank-staff@x.com", "role": "staff", "password": "secret1"}
+        "/api/team", json={"name": "S", "email": "bank-staff@x.com", "role": "staff", "password": "secret123"}
     )
     staff = TestClient(app)
     staff.headers["Authorization"] = (
         "Bearer "
-        + staff.post("/api/auth/login", json={"email": "bank-staff@x.com", "password": "secret1"}).json()[
+        + staff.post("/api/auth/login", json={"email": "bank-staff@x.com", "password": "secret123"}).json()[
             "access_token"
         ]
     )
