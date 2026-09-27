@@ -1,9 +1,12 @@
-import { Plus, Search, Users } from "lucide-react";
+import { Plus, Search, Trash2, Users } from "lucide-react";
 import { useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
+import { ApplyField, BulkPanel, divider, RowCheck, useBulk, useSelection } from "../components/bulk";
 import PartyModal from "../components/PartyModal";
 import { Button, Card, Empty, ErrorNote, Input, PageHeader, Select, Spinner, StatCard, Table } from "../components/ui";
 import { api } from "../lib/api";
+import { useAuth } from "../lib/auth";
+import { STATES } from "../lib/states";
 import { inr } from "../lib/format";
 import { useFetch } from "../lib/hooks";
 import type { Party } from "../lib/types";
@@ -23,6 +26,11 @@ export default function Parties() {
   const [type, setType] = useState("");
   const [adding, setAdding] = useState(false);
   const { data, error, loading, reload } = useFetch(() => api<Party[]>("/parties"));
+  const { can } = useAuth();
+  const sel = useSelection();
+  const bulk = useBulk(sel, reload);
+  const [bulkType, setBulkType] = useState("");
+  const [bulkState, setBulkState] = useState("");
 
   const rows = useMemo(() => {
     const needle = q.toLowerCase();
@@ -53,16 +61,41 @@ export default function Parties() {
             <option value="supplier">Suppliers</option>
           </Select>
         </div>
+        {can("masters", "write") && (
+          <BulkPanel sel={sel} bulk={bulk} ids={rows.map((p) => p.id)} filtered={!!(q || type)} noun="party">
+            <ApplyField label="Type" busy={bulk.busy} disabled={!bulkType} onApply={() => bulk.run("/parties/bulk", { action: "update", party_type: bulkType }, "Updated")}>
+              <Select className="w-auto" value={bulkType} onChange={(e) => setBulkType(e.target.value)} aria-label="New type">
+                <option value="">Choose…</option><option value="customer">Customer</option><option value="supplier">Supplier</option>
+              </Select>
+            </ApplyField>
+            {divider}
+            <ApplyField label="State" busy={bulk.busy} disabled={!bulkState} onApply={() => bulk.run("/parties/bulk", { action: "update", state: bulkState }, "Updated")}>
+              <Select className="w-auto max-w-48" value={bulkState} onChange={(e) => setBulkState(e.target.value)} aria-label="New state">
+                <option value="">Choose…</option>{STATES.map((s) => <option key={s} value={s}>{s}</option>)}
+              </Select>
+            </ApplyField>
+            {can("masters", "full") && (
+              <>
+                {divider}
+                <Button size="sm" variant="danger" disabled={bulk.busy}
+                  onClick={() => confirm(`Delete ${sel.count} parties? Parties with transactions are skipped.`) && bulk.run("/parties/bulk", { action: "delete" }, "Deleted")}>
+                  <Trash2 className="size-3.5" /> Delete
+                </Button>
+              </>
+            )}
+          </BulkPanel>
+        )}
         {loading && !data ? <Spinner /> : error ? <div className="p-4"><ErrorNote message={error} /></div> : rows.length === 0 ? (
           <Empty icon={<Users className="size-6" />} title={data?.length ? "No parties match" : "No parties yet"}>
             {!data?.length && "Add your customers and suppliers to start billing them."}
           </Empty>
         ) : (
           <Table>
-            <thead><tr><th>Name</th><th>Type</th><th>Phone</th><th>GSTIN</th><th className="text-right!">Balance</th></tr></thead>
+            <thead><tr>{can("masters", "write") && <th className="w-8" />}<th>Name</th><th>Type</th><th>Phone</th><th>GSTIN</th><th className="text-right!">Balance</th></tr></thead>
             <tbody>
               {rows.map((p) => (
                 <tr key={p.id} className="cursor-pointer hover:bg-slate-50" onClick={() => navigate(`/app/parties/${p.id}`)}>
+                  {can("masters", "write") && <RowCheck sel={sel} id={p.id} />}
                   <td className="font-medium text-slate-900">{p.name}</td>
                   <td className="capitalize text-slate-500">{p.party_type}</td>
                   <td className="text-slate-500">{p.phone || "—"}</td>

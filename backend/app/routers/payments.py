@@ -1,6 +1,7 @@
 from datetime import date
 
 from fastapi import APIRouter, Depends, HTTPException, Response
+from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
@@ -8,11 +9,11 @@ from ..db import get_db
 from ..models import Business, Invoice, Party, Payment
 from ..schemas import PaymentIn, PaymentOut
 from ..security import get_business
-from ..services.permissions import ensure_open, ensure_opening_editable, guard
+from ..services.permissions import FULL, ensure_open, ensure_opening_editable, guard, require
 from ..services.accounting import cash_bank_account
 from ..services.audit import record, snapshot
 from ..services.gst import r2
-from .common import in_range, owned
+from .common import in_range, owned, run_bulk
 
 router = APIRouter(prefix="/payments", dependencies=[guard("payments")], tags=["payments"])
 
@@ -78,3 +79,13 @@ def delete(payment_id: int, business: Business = Depends(get_business), db: Sess
     db.delete(payment)
     db.commit()
     return Response(status_code=204)
+
+
+class PaymentBulkIn(BaseModel):
+    ids: list[int]
+
+
+@router.post("/bulk-delete")
+def bulk_delete(data: PaymentBulkIn, business: Business = Depends(get_business), db: Session = Depends(get_db)):
+    require(business, "payments", FULL)
+    return run_bulk(db, data.ids, lambda i: delete(i, business, db))

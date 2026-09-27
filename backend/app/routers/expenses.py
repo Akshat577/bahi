@@ -1,6 +1,9 @@
 from datetime import date
 
-from fastapi import APIRouter, Depends, Response
+from typing import Literal
+
+from fastapi import APIRouter, Depends, HTTPException, Response
+from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -8,10 +11,10 @@ from ..db import get_db
 from ..models import Account, Business, Expense
 from ..schemas import ExpenseIn, ExpenseOut
 from ..security import get_business
-from ..services.permissions import ensure_open, ensure_opening_editable, guard
+from ..services.permissions import FULL, ensure_open, ensure_opening_editable, guard, require
 from ..services.accounting import cash_bank_account, expense_account
 from ..services.audit import record, snapshot
-from .common import in_range, owned
+from .common import in_range, owned, run_bulk
 
 router = APIRouter(prefix="/expenses", dependencies=[guard("expenses")], tags=["expenses"])
 
@@ -84,3 +87,33 @@ def delete(expense_id: int, business: Business = Depends(get_business), db: Sess
     db.delete(expense)
     db.commit()
     return Response(status_code=204)
+
+
+class ExpenseBulkIn(BaseModel):
+    ids: list[int]
+    action: Literal["update", "delete"]
+    category: str | None = None
+    account_id: int | None = None  # paid from
+
+
+@router.post("/bulk")
+def bulk(data: ExpenseBulkIn, business: Business = Depends(get_business), db: Session = Depends(get_db)):
+    """Recategorise, change the paid-from account, or delete many expenses. Same rules as one at a time."""
+    if data.action == "delete":
+        require(business, "expenses", FULL)
+        return run_bulk(db, data.ids, lambda i: delete(i, business, db))
+    if not (data.category and data.category.strip()) and data.account_id is None:
+        raise HTTPException(400, "Choose a new category or paid-from account")
+    money = cash_bank_account(db, business, data.account_id, "bank") if data.account_id is not None else None
+
+    def change(expense_id: int):
+        e = owned(db, Expense, expense_id, business, "Expense")
+        mode = e.mode
+        if money is not None:  # keep the payment mode consistent with the account
+            mode = "cash" if money.subtype == "cash" else ("bank" if mode == "cash" else mode)
+        update(expense_id, ExpenseIn(
+            category=(data.category or e.category).strip(), date=e.date, amount=e.amount, mode=mode,
+            account_id=money.id if money is not None else e.account_id, notes=e.notes,
+        ), business, db)
+
+    return run_bulk(db, data.ids, change)

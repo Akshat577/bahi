@@ -23,3 +23,21 @@ def in_range(column, date_from: date | None, date_to: date | None):
     if date_to:
         conds.append(column <= date_to)
     return conds
+
+
+def run_bulk(db: Session, ids: list[int], action) -> dict:
+    """Apply `action(id)` to each id. Each succeeds or fails on its own; failures come back with the reason."""
+    from pydantic import ValidationError
+
+    results = []
+    for obj_id in dict.fromkeys(ids):  # de-duplicate, keep order
+        try:
+            action(obj_id)
+            results.append({"id": obj_id, "ok": True})
+        except HTTPException as e:
+            db.rollback()
+            results.append({"id": obj_id, "ok": False, "error": e.detail})
+        except ValidationError as e:
+            db.rollback()
+            results.append({"id": obj_id, "ok": False, "error": e.errors()[0].get("msg", "Invalid value")})
+    return {"results": results, "done": sum(r["ok"] for r in results)}

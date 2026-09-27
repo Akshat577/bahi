@@ -1,6 +1,8 @@
 from datetime import datetime, timezone
+from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Response
+from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -8,10 +10,10 @@ from ..db import get_db
 from ..models import Business, Invoice, JournalEntry, JournalLine, Party, Payment
 from ..schemas import LedgerEntry, LedgerOut, PartyIn, PartyOut
 from ..security import get_business
-from ..services.permissions import ensure_open, ensure_opening_editable, guard
+from ..services.permissions import FULL, ensure_open, ensure_opening_editable, guard, require
 from ..services.audit import record, snapshot
 from ..services.ledger import party_balances
-from .common import owned
+from .common import owned, run_bulk
 
 router = APIRouter(prefix="/parties", dependencies=[guard("masters")], tags=["parties"])
 
@@ -123,3 +125,28 @@ def mark_reminded(party_id: int, business: Business = Depends(get_business), db:
     party.last_reminded_at = datetime.now(timezone.utc).replace(tzinfo=None)
     db.commit()
     return _out(party, party_balances(db, business.id).get(party.id, 0))
+
+
+class PartyBulkIn(BaseModel):
+    ids: list[int]
+    action: Literal["update", "delete"]
+    party_type: Literal["customer", "supplier"] | None = None
+    state: str | None = None
+
+
+@router.post("/bulk")
+def bulk(data: PartyBulkIn, business: Business = Depends(get_business), db: Session = Depends(get_db)):
+    """Change type or state for many parties, or delete them. Parties with transactions are refused one by one."""
+    if data.action == "delete":
+        require(business, "masters", FULL)
+        return run_bulk(db, data.ids, lambda i: delete(i, business, db))
+    if data.party_type is None and not data.state:
+        raise HTTPException(400, "Choose a new type or state")
+
+    def change(party_id: int):
+        p = owned(db, Party, party_id, business, "Party")
+        fields = {k: getattr(p, k) for k in PartyIn.model_fields}
+        update(party_id, PartyIn(**{**fields, **({"party_type": data.party_type} if data.party_type else {}),
+                                     **({"state": data.state} if data.state else {})}), business, db)
+
+    return run_bulk(db, data.ids, change)

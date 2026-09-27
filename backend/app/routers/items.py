@@ -1,4 +1,7 @@
-from fastapi import APIRouter, Depends, Response
+from typing import Literal
+
+from fastapi import APIRouter, Depends, HTTPException, Response
+from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -6,9 +9,9 @@ from ..db import get_db
 from ..models import Business, Item
 from ..schemas import ItemIn, ItemOut
 from ..security import get_business
-from ..services.permissions import ensure_open, ensure_opening_editable, guard
+from ..services.permissions import FULL, ensure_open, ensure_opening_editable, guard, require
 from ..services.audit import record, snapshot
-from .common import owned
+from .common import owned, run_bulk
 
 router = APIRouter(prefix="/items", dependencies=[guard("masters")], tags=["items"])
 
@@ -50,3 +53,28 @@ def delete(item_id: int, business: Business = Depends(get_business), db: Session
     db.delete(item)
     db.commit()
     return Response(status_code=204)
+
+
+class ItemBulkIn(BaseModel):
+    ids: list[int]
+    action: Literal["update", "delete"]
+    tax_rate: float | None = Field(default=None, ge=0, le=100)
+    unit: str | None = None
+    track_stock: bool | None = None
+
+
+@router.post("/bulk")
+def bulk(data: ItemBulkIn, business: Business = Depends(get_business), db: Session = Depends(get_db)):
+    """Change GST rate, unit or stock tracking for many items, or delete them."""
+    if data.action == "delete":
+        require(business, "masters", FULL)
+        return run_bulk(db, data.ids, lambda i: delete(i, business, db))
+    changes = {k: v for k, v in (("tax_rate", data.tax_rate), ("unit", data.unit), ("track_stock", data.track_stock)) if v is not None}
+    if not changes:
+        raise HTTPException(400, "Choose a new GST rate, unit or stock setting")
+
+    def change(item_id: int):
+        item = owned(db, Item, item_id, business, "Item")
+        update(item_id, ItemIn(**{**{k: getattr(item, k) for k in ItemIn.model_fields}, **changes}), business, db)
+
+    return run_bulk(db, data.ids, change)

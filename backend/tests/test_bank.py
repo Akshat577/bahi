@@ -242,3 +242,23 @@ def test_xls_that_is_really_html_or_xlsx(client):
     wb.save(buf)
     assert _upload(client, bank["id"], buf.getvalue(), "renamed.xls").json()["imported"] == 1
     assert _amounts(client, bank["id"]) == [-5000, 1000, 19830]
+
+
+def test_bulk_book_ignore_and_undo(client):
+    acc, bank, sharma, delta = _setup(client)
+    csv_text = "Date,Narration,Withdrawal Amt.,Deposit Amt.,Closing Balance\n" + "\n".join(
+        f"0{d}/03/26,UPI-DELHIVERY LIMITED-delhivery@ybl-{d},{100 * d},,{150000 - 50 * d * (d + 1)}" for d in range(1, 6))
+    _upload(client, bank["id"], csv_text, "courier.csv")
+    ids = [l["id"] for l in client.get("/api/bank/lines", params={"account_id": bank["id"]}).json()["lines"]]
+    # One choice for all five lines: book them as the same new expense head.
+    res = client.post("/api/bank/book", json={"items": [{"line_id": i, "kind": "expense", "account_name": "Courier Charges"} for i in ids]}).json()
+    assert res["booked"] == 5
+    assert sum(e["amount"] for e in client.get("/api/expenses").json() if e["category"] == "Courier Charges") == 1500
+    assert sum(a["name"] == "Courier Charges" for a in client.get("/api/accounts").json()) == 1  # created once
+
+    undone = client.post("/api/bank/lines/bulk", json={"action": "undo", "line_ids": ids}).json()
+    assert undone["done"] == 5 and not [e for e in client.get("/api/expenses").json() if e["category"] == "Courier Charges"]
+    assert client.post("/api/bank/lines/bulk", json={"action": "ignore", "line_ids": ids[:3]}).json()["done"] == 3
+    counts = client.get("/api/bank/lines", params={"account_id": bank["id"]}).json()["counts"]
+    assert counts == {"ignored": 3, "unmatched": 2}
+    assert client.post("/api/bank/lines/bulk", json={"action": "delete", "line_ids": ids}).status_code == 400

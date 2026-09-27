@@ -1,9 +1,10 @@
-import { Check, FileUp, Link2, RotateCcw, Sparkles, Trash2, Undo2, X } from "lucide-react";
+import { Check, FileUp, Link2, ListChecks, RotateCcw, Search, Sparkles, Trash2, Undo2, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { Badge, Button, Card, cx, Empty, ErrorNote, Input, PageHeader, Select, Spinner, StatCard, Table } from "../components/ui";
 import { api, uploadFile } from "../lib/api";
 import { fmtDate, inr, isoDate } from "../lib/format";
+import { matchesSearch } from "../lib/search";
 import { useFetch } from "../lib/hooks";
 import type { Account, Party } from "../lib/types";
 
@@ -25,6 +26,7 @@ type Tab = (typeof TABS)[number][0];
 const entryLink = (type: string | null) => (type === "payment" ? "/app/payments" : type === "expense" ? "/app/expenses" : "/app/accounts?tab=journal");
 
 const NEW = "__new"; // account_id while the user types a new account's name
+const PAGE = 100; // rows rendered at a time; a year's statement can have hundreds
 
 function draftFrom(s: Suggestion | null): Draft {
   return { kind: s?.kind ?? "", party_id: s?.party_id ? String(s.party_id) : "", account_id: s?.account_id ? String(s.account_id) : "", account_name: s?.account_name ?? "" };
@@ -71,6 +73,9 @@ export default function Banking() {
 
   const [drafts, setDrafts] = useState<Record<number, Draft>>({});
   const [selected, setSelected] = useState<Set<number>>(new Set());
+  const [query, setQuery] = useState("");
+  const [direction, setDirection] = useState<"all" | "in" | "out">("all");
+  const [limit, setLimit] = useState(PAGE);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -88,7 +93,14 @@ export default function Banking() {
 
   const account = money.data?.find((a) => String(a.id) === accountId);
   const all = lines.data?.lines ?? [];
-  const shown = tab === "brs" || tab === "statements" ? [] : all.filter((l) => l.status === tab);
+  const inTab = tab === "brs" || tab === "statements" ? [] : all.filter((l) => l.status === tab);
+  const shown = inTab.filter((l) => {
+    if (direction === "in" ? l.amount < 0 : direction === "out" ? l.amount > 0 : false) return false;
+    return matchesSearch(query, l.description, l.reference, Math.abs(l.amount), Math.abs(l.amount).toFixed(2));
+  });
+  const visible = shown.slice(0, limit);
+  const allShownSelected = shown.length > 0 && shown.every((l) => selected.has(l.id));
+  const resetSelection = () => { setSelected(new Set()); setLimit(PAGE); };
   const counts = lines.data?.counts ?? {};
 
   const byType = useMemo(() => {
@@ -116,10 +128,11 @@ export default function Banking() {
     }
   };
 
-  const bookLines = (ids: number[]) =>
+  /** Book lines with each line's own choice, or with one shared choice (`as`) for all of them. */
+  const bookLines = (ids: number[], as?: Draft) =>
     run(async () => {
-      const items = ids.filter((id) => ready(drafts[id])).map((id) => {
-        const d = drafts[id];
+      const items = ids.filter((id) => ready(as ?? drafts[id])).map((id) => {
+        const d = as ?? drafts[id];
         return {
           line_id: id, kind: d.kind, party_id: d.party_id ? Number(d.party_id) : null,
           account_id: d.account_id && d.account_id !== NEW ? Number(d.account_id) : null,
@@ -158,7 +171,7 @@ export default function Banking() {
         subtitle="Import bank statements, match them to your books, and book the rest in a few clicks"
         actions={
           <>
-            <Select className="w-auto min-w-52" value={accountId} onChange={(e) => { setAccountId(e.target.value); setSelected(new Set()); }} aria-label="Account">
+            <Select className="w-auto min-w-52" value={accountId} onChange={(e) => { setAccountId(e.target.value); resetSelection(); }} aria-label="Account">
               {money.data?.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
             </Select>
             <input ref={fileRef} type="file" accept=".csv,.xls,.xlsx,.pdf,.txt" hidden onChange={(e) => onFile(e.target.files?.[0])} />
@@ -193,7 +206,7 @@ export default function Banking() {
       <div className="mb-4 overflow-x-auto">
         <div className="inline-flex rounded-lg border border-slate-200 bg-white p-1">
           {TABS.map(([key, label]) => (
-            <button key={key} onClick={() => { setTab(key); setSelected(new Set()); }} className={cx("whitespace-nowrap rounded-md px-3.5 py-1.5 text-sm font-medium", tab === key ? "bg-brand-700 text-white" : "text-slate-600 hover:bg-slate-50")}>
+            <button key={key} onClick={() => { setTab(key); resetSelection(); }} className={cx("whitespace-nowrap rounded-md px-3.5 py-1.5 text-sm font-medium", tab === key ? "bg-brand-700 text-white" : "text-slate-600 hover:bg-slate-50")}>
               {label}{counts[key] ? <span className="ml-1.5 opacity-70">{counts[key]}</span> : null}
             </button>
           ))}
@@ -202,41 +215,75 @@ export default function Banking() {
 
       {tab === "brs" ? <Reconciliation accountId={accountId} /> : tab === "statements" ? <Uploads accountId={accountId} onChange={lines.reload} /> : (
         <Card>
-          {tab === "unmatched" && shown.length > 0 && (
-            <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 p-3">
-              <Button size="sm" variant="secondary" onClick={() => setSelected(new Set(confident))} disabled={!confident.length}>
-                Select confident ({confident.length})
-              </Button>
-              <Button size="sm" onClick={() => bookLines([...selected])} disabled={!selected.size || busy}><Check className="size-3.5" /> Book selected ({selected.size})</Button>
-              <Button size="sm" variant="ghost" onClick={() => run(() => api("/bank/suggest", { method: "POST", query: { account_id: accountId } }))} disabled={busy}>
-                <RotateCcw className="size-3.5" /> Suggest again
-              </Button>
+          {inTab.length > 0 && (
+            <div className="space-y-3 border-b border-slate-200 p-3">
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="relative min-w-0 flex-1 sm:max-w-md">
+                  <Search className="pointer-events-none absolute left-3 top-2.5 size-4 text-slate-400" />
+                  <Input className="pl-9" value={query} onChange={(e) => { setQuery(e.target.value); setLimit(PAGE); }}
+                    placeholder="Search narration, name, UPI ID, reference or amount" aria-label="Search lines" />
+                </div>
+                <Select className="w-auto" value={direction} onChange={(e) => { setDirection(e.target.value as typeof direction); setLimit(PAGE); }} aria-label="Direction">
+                  <option value="all">Money in & out</option>
+                  <option value="in">Money in only</option>
+                  <option value="out">Money out only</option>
+                </Select>
+                <Button size="sm" variant="secondary" disabled={!shown.length}
+                  onClick={() => setSelected((sel) => { const n = new Set(sel); for (const l of shown) (allShownSelected ? n.delete(l.id) : n.add(l.id)); return n; })}>
+                  {allShownSelected ? "Unselect" : "Select"} all {shown.length}{query || direction !== "all" ? " matching" : ""}
+                </Button>
+                {tab === "unmatched" && (
+                  <>
+                    <Button size="sm" variant="ghost" onClick={() => setSelected(new Set(confident))} disabled={!confident.length}>Select confident ({confident.length})</Button>
+                    <Button size="sm" variant="ghost" onClick={() => run(() => api("/bank/suggest", { method: "POST", query: { account_id: accountId } }))} disabled={busy}>
+                      <RotateCcw className="size-3.5" /> Suggest again
+                    </Button>
+                  </>
+                )}
+              </div>
+              {selected.size > 0 && (
+                <BulkBar
+                  tab={tab} lines={all.filter((l) => selected.has(l.id))} busy={busy}
+                  parties={parties.data ?? []} byType={byType} readyCount={[...selected].filter((id) => drafts[id] && ready(drafts[id])).length}
+                  onBookAs={(d) => bookLines([...selected], d)}
+                  onBookOwn={() => bookLines([...selected].filter((id) => drafts[id] && ready(drafts[id])))}
+                  onBulk={(action) => {
+                    if (action === "undo" && tab === "booked" && !confirm(`Undo ${selected.size} lines? The entries created from them will be deleted.`)) return;
+                    run(async () => {
+                      const res = await api<{ done: number; results: { line_id: number; ok: boolean; error?: string }[] }>("/bank/lines/bulk", { body: { action, line_ids: [...selected] } });
+                      setSelected(new Set());
+                      setNotice(`${action === "ignore" ? "Ignored" : "Undid"} ${res.done} line${res.done === 1 ? "" : "s"}.`);
+                      const failed = res.results.filter((r) => !r.ok);
+                      if (failed.length) setError(failed.map((f) => `Line ${f.line_id}: ${f.error}`).join(" · "));
+                    });
+                  }}
+                  onClear={() => setSelected(new Set())}
+                />
+              )}
             </div>
           )}
           {lines.loading && !lines.data ? <Spinner /> : shown.length === 0 ? (
-            <Empty title={tab === "unmatched" ? (all.length ? "All caught up: every line is reconciled" : "No statement imported yet") : "Nothing here"}>
+            <Empty title={inTab.length ? "No lines match your search" : tab === "unmatched" ? (all.length ? "All caught up: every line is reconciled" : "No statement imported yet") : "Nothing here"}>
               {tab === "unmatched" && !all.length && "Download your statement from net banking as CSV, Excel or PDF, then click Import statement."}
             </Empty>
           ) : (
             <Table>
               <thead>
                 <tr>
-                  {tab === "unmatched" && <th className="w-8" />}
+                  <th className="w-8" />
                   <th>Date</th><th>Narration</th><th className="text-right!">In</th><th className="text-right!">Out</th>
                   <th>{tab === "unmatched" ? "Book as" : "In books as"}</th><th />
                 </tr>
               </thead>
               <tbody>
-                {shown.map((l) => {
+                {visible.map((l) => {
                   const d = drafts[l.id];
                   return (
                     <tr key={l.id} className="align-top">
-                      {tab === "unmatched" && (
-                        <td className="pr-0!">
-                          <input type="checkbox" className="mt-1 size-4 accent-brand-700" checked={selected.has(l.id)} disabled={!d || !ready(d)}
-                            onChange={(e) => setSelected((s) => { const n = new Set(s); if (e.target.checked) n.add(l.id); else n.delete(l.id); return n; })} aria-label="Select line" />
-                        </td>
-                      )}
+                      <td className="pr-0!">
+                        <input type="checkbox" className="mt-1 size-4 accent-brand-700" checked={selected.has(l.id)}
+                          onChange={(e) => setSelected((s) => { const n = new Set(s); if (e.target.checked) n.add(l.id); else n.delete(l.id); return n; })} aria-label="Select line" />
+                      </td>
                       <td className="whitespace-nowrap text-slate-500">{fmtDate(l.date)}</td>
                       <td className="max-w-xs">
                         <p className="break-words text-slate-800">{l.description}</p>
@@ -297,6 +344,12 @@ export default function Banking() {
                 })}
               </tbody>
             </Table>
+          )}
+          {shown.length > visible.length && (
+            <div className="flex items-center justify-between border-t border-slate-100 px-4 py-3 text-sm text-slate-500">
+              <span>Showing {visible.length} of {shown.length}. Selecting "all" covers every match, not just these.</span>
+              <Button size="sm" variant="secondary" onClick={() => setLimit((n) => n + PAGE)}>Show {Math.min(PAGE, shown.length - visible.length)} more</Button>
+            </div>
           )}
         </Card>
       )}
@@ -423,5 +476,64 @@ function Uploads({ accountId, onChange }: { accountId: string; onChange: () => v
         </Table>
       )}
     </Card>
+  );
+}
+
+
+/** Book, ignore or undo every selected line in one go. Only choices that fit all of them are offered. */
+function BulkBar({ tab, lines, busy, parties, byType, readyCount, onBookAs, onBookOwn, onBulk, onClear }: {
+  tab: string; lines: Line[]; busy: boolean; parties: Party[]; byType: Record<"expense" | "journal" | "transfer", Account[]>;
+  readyCount: number; onBookAs: (d: Draft) => void; onBookOwn: () => void; onBulk: (action: "ignore" | "undo") => void; onClear: () => void;
+}) {
+  const [d, setD] = useState<Draft>({ kind: "", party_id: "", account_id: "", account_name: "" });
+  const hasIn = lines.some((l) => l.amount > 0);
+  const hasOut = lines.some((l) => l.amount < 0);
+  const kinds = (Object.keys(KIND_LABEL) as Kind[]).filter((k) =>
+    !((k === "receipt" && hasOut) || ((k === "payment" || k === "expense") && hasIn)));
+  const total = lines.reduce((s, l) => s + l.amount, 0);
+  const n = lines.length;
+
+  return (
+    <div className="flex flex-wrap items-center gap-2 rounded-lg border border-brand-200 bg-brand-50 p-2.5 text-sm">
+      <span className="flex items-center gap-1.5 font-medium text-brand-900">
+        <ListChecks className="size-4" /> {n} selected <span className="font-normal text-brand-700">({total >= 0 ? "+" : "−"}{inr(Math.abs(total))})</span>
+      </span>
+      {tab === "unmatched" ? (
+        <>
+          <span className="text-slate-500">Book all as</span>
+          <Select className="w-auto" value={d.kind} onChange={(e) => setD({ kind: e.target.value as Kind, party_id: "", account_id: "", account_name: "" })} aria-label="Book selected as">
+            <option value="">Choose…</option>
+            {kinds.map((k) => <option key={k} value={k}>{KIND_LABEL[k]}</option>)}
+          </Select>
+          {(d.kind === "receipt" || d.kind === "payment") && (
+            <Select className="w-auto max-w-56" value={d.party_id} onChange={(e) => setD({ ...d, party_id: e.target.value })} aria-label="Party">
+              <option value="">Select party</option>
+              {parties.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+            </Select>
+          )}
+          {(d.kind === "expense" || d.kind === "journal" || d.kind === "transfer") && (
+            <Select className="w-auto max-w-56" value={d.account_id || (d.account_name ? NEW : "")} aria-label="Account"
+              onChange={(e) => setD({ ...d, account_id: e.target.value, account_name: e.target.value === NEW ? d.account_name : "" })}>
+              <option value="">Select account</option>
+              {byType[d.kind].map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
+              {d.kind !== "transfer" && <option value={NEW}>+ New account…</option>}
+            </Select>
+          )}
+          {(d.kind === "expense" || d.kind === "journal") && d.account_id === NEW && (
+            <Input className="w-48" value={d.account_name} onChange={(e) => setD({ ...d, account_name: e.target.value })} placeholder="New account name" autoFocus />
+          )}
+          <Button size="sm" onClick={() => onBookAs(d)} disabled={!ready(d) || busy}><Check className="size-3.5" /> Book {n} line{n === 1 ? "" : "s"}</Button>
+          {!kinds.includes("expense") && hasIn && hasOut && <span className="text-xs text-slate-500">Money in and out are mixed, so only transfer or journal fit all.</span>}
+          <span className="mx-1 h-5 w-px bg-brand-200" />
+          <Button size="sm" variant="secondary" onClick={onBookOwn} disabled={!readyCount || busy} title="Book each selected line with its own suggestion or choice">
+            Book with own choices ({readyCount})
+          </Button>
+          <Button size="sm" variant="ghost" onClick={() => onBulk("ignore")} disabled={busy}>Ignore {n}</Button>
+        </>
+      ) : (
+        <Button size="sm" variant="secondary" onClick={() => onBulk("undo")} disabled={busy}><Undo2 className="size-3.5" /> Undo {n}</Button>
+      )}
+      <button className="ml-auto text-xs text-slate-500 hover:text-slate-800" onClick={onClear}>Clear selection</button>
+    </div>
   );
 }

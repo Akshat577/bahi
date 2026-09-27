@@ -220,6 +220,36 @@ def ignore(line_id: int, business: Business = Depends(get_business), db: Session
     return _out(db, line)
 
 
+class BulkIn(BaseModel):
+    action: str  # ignore | undo
+    line_ids: list[int]
+
+
+@router.post("/lines/bulk")
+def bulk(data: BulkIn, business: Business = Depends(get_business), db: Session = Depends(get_db)):
+    """Ignore or undo many lines at once. Each line succeeds or fails on its own."""
+    if data.action not in ("ignore", "undo"):
+        raise HTTPException(400, "action must be ignore or undo")
+    results = []
+    for line_id in data.line_ids:
+        try:
+            line = _line(db, business, line_id)
+            if data.action == "ignore":
+                if line.status == "unmatched":
+                    line.status = "ignored"
+                    db.commit()
+            elif line.status == "ignored":
+                line.status = "unmatched"
+                db.commit()
+            elif line.status in ("matched", "booked"):
+                reconcile.undo(db, business, line)
+            results.append({"line_id": line_id, "ok": True})
+        except HTTPException as e:
+            db.rollback()
+            results.append({"line_id": line_id, "ok": False, "error": e.detail})
+    return {"results": results, "done": sum(r["ok"] for r in results)}
+
+
 @router.post("/suggest")
 def resuggest(account_id: int, business: Business = Depends(get_business), db: Session = Depends(get_db)):
     """Run matching and suggestions again, e.g. after adding parties or an AI key."""

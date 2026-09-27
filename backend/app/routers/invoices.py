@@ -1,18 +1,21 @@
 from datetime import date
 
+from typing import Literal
+
 from fastapi import APIRouter, Depends, HTTPException, Response
+from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
 from ..db import get_db
 from ..models import Business, Invoice, InvoiceLine, Item, Party, Payment
-from ..schemas import InvoiceIn, InvoiceOut, InvoiceSummary, InvoiceUpdate
+from ..schemas import InvoiceIn, InvoiceOut, InvoiceSummary, InvoiceUpdate, PaymentIn, PaymentMode
 from ..security import get_business
 from ..services.permissions import FULL, READ, WRITE, ensure_open, level, require
 from ..services.accounting import cash_bank_account
 from ..services.audit import record, snapshot
 from ..services.gst import compute_invoice, r2
-from .common import in_range, owned
+from .common import in_range, owned, run_bulk
 
 router = APIRouter(prefix="/invoices", tags=["invoices"])
 
@@ -257,3 +260,43 @@ def convert_estimate(invoice_id: int, business: Business = Depends(get_business)
     record(db, business, "update", est, before)
     db.commit()
     return sale
+
+
+class InvoiceBulkIn(BaseModel):
+    ids: list[int]
+    action: Literal["delete", "mark_paid", "convert"]
+    paid_on: date | None = None  # payment date for mark_paid; today if empty
+    mode: PaymentMode = "bank"
+    account_id: int | None = None
+
+
+@router.post("/bulk")
+def bulk(data: InvoiceBulkIn, business: Business = Depends(get_business), db: Session = Depends(get_db)):
+    """Delete, settle in full, or convert (estimates) many documents at once."""
+    from . import payments as payments_api
+
+    if data.action == "delete":
+        return run_bulk(db, data.ids, lambda i: delete(i, business, db))
+    if data.action == "convert":
+        def convert(i: int):
+            if _load(db, business, i).type != "estimate":
+                raise HTTPException(400, "Only estimates can be converted")
+            convert_estimate(i, business, db)
+        return run_bulk(db, data.ids, convert)
+
+    require(business, "payments", WRITE)
+    paid_on = data.paid_on or date.today()
+
+    def settle(i: int):
+        inv = _load(db, business, i)
+        direction = {"sale": "in", "purchase": "out"}.get(inv.type)
+        if direction is None:
+            raise HTTPException(400, f"{inv.number} doesn't take payments")
+        if inv.balance_due <= 0.005:
+            raise HTTPException(400, f"{inv.number} is already paid")
+        payments_api.create(PaymentIn(
+            direction=direction, invoice_id=inv.id, party_id=inv.party_id, date=paid_on, amount=inv.balance_due,
+            mode=data.mode, account_id=data.account_id,
+        ), business, db)
+
+    return run_bulk(db, data.ids, settle)

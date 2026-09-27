@@ -1,9 +1,12 @@
-import { Plus, Trash2, Wallet } from "lucide-react";
+import { Plus, Search, Trash2, Wallet } from "lucide-react";
 import { useState } from "react";
 import { Link } from "react-router-dom";
+import { BulkPanel, RowCheck, useBulk, useSelection } from "../components/bulk";
 import PaymentModal from "../components/PaymentModal";
 import { Button, Card, cx, Empty, ErrorNote, Input, PageHeader, Spinner, StatCard, Table } from "../components/ui";
 import { api } from "../lib/api";
+import { useAuth } from "../lib/auth";
+import { matchesSearch } from "../lib/search";
 import { fmtDate, inr } from "../lib/format";
 import { useFetch } from "../lib/hooks";
 import type { Party, Payment } from "../lib/types";
@@ -14,6 +17,7 @@ export default function Payments() {
   const [to, setTo] = useState("");
   const [adding, setAdding] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [q, setQ] = useState("");
   const { data, error: loadError, loading, reload } = useFetch(
     () => api<Payment[]>("/payments", { query: { direction, date_from: from, date_to: to } }),
     [direction, from, to],
@@ -30,8 +34,11 @@ export default function Payments() {
     }
   };
 
-  const rows = data ?? [];
+  const rows = (data ?? []).filter((p) => matchesSearch(q, p.party_name, p.invoice_number, p.reference, p.account_name, p.mode, p.amount));
   const total = rows.reduce((s, p) => s + p.amount, 0);
+  const sel = useSelection();
+  const bulk = useBulk(sel, reload);
+  const { can } = useAuth();
 
   return (
     <>
@@ -49,17 +56,30 @@ export default function Payments() {
       <ErrorNote message={error} />
       <Card>
         <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 p-4 text-sm text-slate-500">
+          <div className="relative mr-2 min-w-0 flex-1 sm:max-w-xs">
+            <Search className="pointer-events-none absolute left-3 top-2.5 size-4 text-slate-400" />
+            <Input className="pl-9" placeholder="Search party, invoice, reference or amount" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search" />
+          </div>
           <Input type="date" className="w-auto" value={from} onChange={(e) => setFrom(e.target.value)} aria-label="From date" /> to
           <Input type="date" className="w-auto" value={to} onChange={(e) => setTo(e.target.value)} aria-label="To date" />
         </div>
+        {can("payments", "full") && (
+          <BulkPanel sel={sel} bulk={bulk} ids={rows.map((p) => p.id)} filtered={!!q} noun="payment">
+            <Button size="sm" variant="danger" disabled={bulk.busy}
+              onClick={() => confirm(`Delete ${sel.count} payments? Invoices they paid become unpaid again.`) && bulk.run("/payments/bulk-delete", {}, "Deleted")}>
+              <Trash2 className="size-3.5" /> Delete
+            </Button>
+          </BulkPanel>
+        )}
         {loading && !data ? <Spinner /> : loadError ? <div className="p-4"><ErrorNote message={loadError} /></div> : rows.length === 0 ? (
           <Empty icon={<Wallet className="size-6" />} title="No payments yet" />
         ) : (
           <Table>
-            <thead><tr><th>Date</th><th>Party</th><th>Against</th><th>Account</th><th>Reference</th><th className="text-right!">Amount</th><th /></tr></thead>
+            <thead><tr>{can("payments", "full") && <th className="w-8" />}<th>Date</th><th>Party</th><th>Against</th><th>Account</th><th>Reference</th><th className="text-right!">Amount</th><th /></tr></thead>
             <tbody>
               {rows.map((p) => (
                 <tr key={p.id} className="hover:bg-slate-50">
+                  {can("payments", "full") && <RowCheck sel={sel} id={p.id} />}
                   <td className="whitespace-nowrap text-slate-500">{fmtDate(p.date)}</td>
                   <td className="font-medium text-slate-900">{p.party_id ? <Link to={`/app/parties/${p.party_id}`} className="hover:underline">{p.party_name}</Link> : p.party_name}</td>
                   <td>{p.invoice_id ? <Link to={`/app/invoices/${p.invoice_id}`} className="text-brand-700 hover:underline">{p.invoice_number}</Link> : <span className="text-slate-400">On account</span>}</td>

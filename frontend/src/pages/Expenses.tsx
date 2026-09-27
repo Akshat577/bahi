@@ -1,12 +1,15 @@
-import { Pencil, Plus, Receipt, Trash2 } from "lucide-react";
+import { Pencil, Plus, Receipt, Search, Trash2 } from "lucide-react";
 import { useEffect, useState } from "react";
+import { ApplyField, BulkPanel, divider, RowCheck, useBulk, useSelection } from "../components/bulk";
 import MoneyAccountSelect from "../components/MoneyAccountSelect";
 import { MODES } from "../components/PaymentModal";
 import { Button, Card, Empty, ErrorNote, Field, Input, Modal, PageHeader, Select, Spinner, StatCard, Table } from "../components/ui";
 import { api } from "../lib/api";
+import { useAuth } from "../lib/auth";
+import { matchesSearch } from "../lib/search";
 import { fmtDate, inr, isoDate, monthStart } from "../lib/format";
 import { useFetch } from "../lib/hooks";
-import type { Expense, PaymentMode } from "../lib/types";
+import type { Account, Expense, PaymentMode } from "../lib/types";
 
 function ExpenseModal({ open, onClose, onSaved, expense, categories }: { open: boolean; onClose: () => void; onSaved: () => void; expense: Expense | null; categories: string[] }) {
   const [form, setForm] = useState({ category: "", date: isoDate(), amount: "", mode: "cash" as PaymentMode, account_id: "", notes: "" });
@@ -65,11 +68,18 @@ export default function Expenses() {
   const [to, setTo] = useState(isoDate());
   const [editing, setEditing] = useState<Expense | null | undefined>(undefined);
   const [error, setError] = useState<string | null>(null);
+  const [q, setQ] = useState("");
   const { data, error: loadError, loading, reload } = useFetch(() => api<Expense[]>("/expenses", { query: { date_from: from, date_to: to } }), [from, to]);
   const cats = useFetch(() => api<string[]>("/expenses/categories"), [data]);
 
-  const rows = data ?? [];
+  const rows = (data ?? []).filter((e) => matchesSearch(q, e.category, e.notes, e.account_name, e.amount));
   const total = rows.reduce((s, e) => s + e.amount, 0);
+  const sel = useSelection();
+  const bulk = useBulk(sel, reload);
+  const { can } = useAuth();
+  const money = useFetch(() => api<Account[]>("/accounts", { query: { kind: "cash_bank" } }));
+  const [bulkCat, setBulkCat] = useState("");
+  const [bulkAccount, setBulkAccount] = useState("");
   const byCat = Object.entries(rows.reduce<Record<string, number>>((m, e) => ({ ...m, [e.category]: (m[e.category] ?? 0) + e.amount }), {})).sort((a, b) => b[1] - a[1]);
 
   const remove = async (e: Expense) => {
@@ -98,17 +108,44 @@ export default function Expenses() {
       <ErrorNote message={error} />
       <Card>
         <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 p-4 text-sm text-slate-500">
+          <div className="relative mr-2 min-w-0 flex-1 sm:max-w-xs">
+            <Search className="pointer-events-none absolute left-3 top-2.5 size-4 text-slate-400" />
+            <Input className="pl-9" placeholder="Search category, notes, account or amount" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search" />
+          </div>
           <Input type="date" className="w-auto" value={from} onChange={(e) => setFrom(e.target.value)} aria-label="From date" /> to
           <Input type="date" className="w-auto" value={to} onChange={(e) => setTo(e.target.value)} aria-label="To date" />
         </div>
+        {can("expenses", "write") && (
+          <BulkPanel sel={sel} bulk={bulk} ids={rows.map((e) => e.id)} filtered={!!q} noun="expense">
+            <ApplyField label="Category" busy={bulk.busy} disabled={!bulkCat.trim()} onApply={() => bulk.run("/expenses/bulk", { action: "update", category: bulkCat.trim() }, "Moved")}>
+              <Input className="w-44" list="bulk-cats" value={bulkCat} onChange={(e) => setBulkCat(e.target.value)} placeholder="e.g. Courier Charges" aria-label="New category" />
+              <datalist id="bulk-cats">{cats.data?.map((c) => <option key={c} value={c} />)}</datalist>
+            </ApplyField>
+            {divider}
+            <ApplyField label="Paid from" busy={bulk.busy} disabled={!bulkAccount} onApply={() => bulk.run("/expenses/bulk", { action: "update", account_id: Number(bulkAccount) }, "Moved")}>
+              <Select className="w-auto" value={bulkAccount} onChange={(e) => setBulkAccount(e.target.value)} aria-label="New paid-from account">
+                <option value="">Choose…</option>{money.data?.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
+              </Select>
+            </ApplyField>
+            {can("expenses", "full") && (
+              <>
+                {divider}
+                <Button size="sm" variant="danger" disabled={bulk.busy} onClick={() => confirm(`Delete ${sel.count} expenses?`) && bulk.run("/expenses/bulk", { action: "delete" }, "Deleted")}>
+                  <Trash2 className="size-3.5" /> Delete
+                </Button>
+              </>
+            )}
+          </BulkPanel>
+        )}
         {loading && !data ? <Spinner /> : loadError ? <div className="p-4"><ErrorNote message={loadError} /></div> : rows.length === 0 ? (
-          <Empty icon={<Receipt className="size-6" />} title="No expenses in this period" />
+          <Empty icon={<Receipt className="size-6" />} title={q ? "No expenses match your search" : "No expenses in this period"} />
         ) : (
           <Table>
-            <thead><tr><th>Date</th><th>Category</th><th>Paid from</th><th>Notes</th><th className="text-right!">Amount</th><th /></tr></thead>
+            <thead><tr>{can("expenses", "write") && <th className="w-8" />}<th>Date</th><th>Category</th><th>Paid from</th><th>Notes</th><th className="text-right!">Amount</th><th /></tr></thead>
             <tbody>
               {rows.map((e) => (
                 <tr key={e.id} className="hover:bg-slate-50">
+                  {can("expenses", "write") && <RowCheck sel={sel} id={e.id} />}
                   <td className="whitespace-nowrap text-slate-500">{fmtDate(e.date)}</td>
                   <td className="font-medium text-slate-900">{e.category}</td>
                   <td>{e.account_name ?? "—"} <span className="text-xs capitalize text-slate-400">{e.mode}</span></td>

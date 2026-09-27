@@ -1,8 +1,11 @@
 import { Package, Pencil, Plus, Search, Trash2 } from "lucide-react";
 import { useMemo, useState } from "react";
+import { ApplyField, BulkPanel, divider, RowCheck, useBulk, useSelection } from "../components/bulk";
 import ItemModal from "../components/ItemModal";
-import { Button, Card, Empty, ErrorNote, Input, PageHeader, Spinner, StatCard, Table } from "../components/ui";
+import { Button, Card, Empty, ErrorNote, Input, PageHeader, Select, Spinner, StatCard, Table } from "../components/ui";
 import { api } from "../lib/api";
+import { useAuth } from "../lib/auth";
+import { GST_RATES, UNITS } from "../lib/gst";
 import { inr, num } from "../lib/format";
 import { useFetch } from "../lib/hooks";
 import type { Item } from "../lib/types";
@@ -12,6 +15,11 @@ export default function Items() {
   const [editing, setEditing] = useState<Item | null | undefined>(undefined);
   const [error, setError] = useState<string | null>(null);
   const { data, error: loadError, loading, reload } = useFetch(() => api<Item[]>("/items"));
+  const { can } = useAuth();
+  const sel = useSelection();
+  const bulk = useBulk(sel, reload);
+  const [bulkRate, setBulkRate] = useState("");
+  const [bulkUnit, setBulkUnit] = useState("");
 
   const rows = useMemo(() => {
     const needle = q.toLowerCase();
@@ -47,18 +55,46 @@ export default function Items() {
             <Input className="pl-9" placeholder="Search name, code, HSN" value={q} onChange={(e) => setQ(e.target.value)} />
           </div>
         </div>
+        {can("masters", "write") && (
+          <BulkPanel sel={sel} bulk={bulk} ids={rows.map((i) => i.id)} filtered={!!q} noun="item">
+            <ApplyField label="GST" busy={bulk.busy} disabled={bulkRate === ""} onApply={() => bulk.run("/items/bulk", { action: "update", tax_rate: Number(bulkRate) }, "Updated")}>
+              <Select className="w-auto" value={bulkRate} onChange={(e) => setBulkRate(e.target.value)} aria-label="New GST rate">
+                <option value="">Choose…</option>{GST_RATES.map((r) => <option key={r} value={r}>{r}%</option>)}
+              </Select>
+            </ApplyField>
+            {divider}
+            <ApplyField label="Unit" busy={bulk.busy} disabled={!bulkUnit} onApply={() => bulk.run("/items/bulk", { action: "update", unit: bulkUnit }, "Updated")}>
+              <Select className="w-auto" value={bulkUnit} onChange={(e) => setBulkUnit(e.target.value)} aria-label="New unit">
+                <option value="">Choose…</option>{UNITS.map((u) => <option key={u}>{u}</option>)}
+              </Select>
+            </ApplyField>
+            {divider}
+            <Button size="sm" variant="secondary" disabled={bulk.busy} onClick={() => bulk.run("/items/bulk", { action: "update", track_stock: true }, "Updated")}>Track stock</Button>
+            <Button size="sm" variant="secondary" disabled={bulk.busy} onClick={() => bulk.run("/items/bulk", { action: "update", track_stock: false }, "Updated")}>Stop tracking</Button>
+            {can("masters", "full") && (
+              <>
+                {divider}
+                <Button size="sm" variant="danger" disabled={bulk.busy}
+                  onClick={() => confirm(`Delete ${sel.count} items? Past invoices keep their copy.`) && bulk.run("/items/bulk", { action: "delete" }, "Deleted")}>
+                  <Trash2 className="size-3.5" /> Delete
+                </Button>
+              </>
+            )}
+          </BulkPanel>
+        )}
         {loading && !data ? <Spinner /> : loadError ? <div className="p-4"><ErrorNote message={loadError} /></div> : rows.length === 0 ? (
           <Empty icon={<Package className="size-6" />} title={data?.length ? "No items match" : "No items yet"}>
             {!data?.length && "Add items once and pick them from a list when billing."}
           </Empty>
         ) : (
           <Table>
-            <thead><tr><th>Item</th><th>HSN</th><th className="text-right!">Sale price</th><th className="text-right!">Purchase price</th><th className="text-right!">GST</th><th className="text-right!">Stock</th><th /></tr></thead>
+            <thead><tr>{can("masters", "write") && <th className="w-8" />}<th>Item</th><th>HSN</th><th className="text-right!">Sale price</th><th className="text-right!">Purchase price</th><th className="text-right!">GST</th><th className="text-right!">Stock</th><th /></tr></thead>
             <tbody>
               {rows.map((i) => {
                 const low = i.track_stock && i.stock_qty <= i.low_stock_alert;
                 return (
                   <tr key={i.id} className="hover:bg-slate-50">
+                    {can("masters", "write") && <RowCheck sel={sel} id={i.id} />}
                     <td>
                       <p className="font-medium text-slate-900">{i.name}</p>
                       {i.code && <p className="text-xs text-slate-500">{i.code}</p>}
