@@ -1,5 +1,6 @@
 import { Pencil, Plus, Receipt, Trash2 } from "lucide-react";
 import { useEffect, useState } from "react";
+import MoneyAccountSelect from "../components/MoneyAccountSelect";
 import { MODES } from "../components/PaymentModal";
 import { Button, Card, Empty, ErrorNote, Field, Input, Modal, PageHeader, Select, Spinner, StatCard, Table } from "../components/ui";
 import { api } from "../lib/api";
@@ -8,20 +9,22 @@ import { useFetch } from "../lib/hooks";
 import type { Expense, PaymentMode } from "../lib/types";
 
 function ExpenseModal({ open, onClose, onSaved, expense, categories }: { open: boolean; onClose: () => void; onSaved: () => void; expense: Expense | null; categories: string[] }) {
-  const [form, setForm] = useState({ category: "", date: isoDate(), amount: "", mode: "cash" as PaymentMode, notes: "" });
+  const [form, setForm] = useState({ category: "", date: isoDate(), amount: "", mode: "cash" as PaymentMode, account_id: "", notes: "" });
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
     if (!open) return;
     setError(null);
-    setForm(expense ? { ...expense, amount: String(expense.amount), notes: expense.notes ?? "" } : { category: "", date: isoDate(), amount: "", mode: "cash", notes: "" });
+    setForm(expense
+      ? { category: expense.category, date: expense.date, mode: expense.mode, amount: String(expense.amount), account_id: String(expense.account_id ?? ""), notes: expense.notes ?? "" }
+      : { category: "", date: isoDate(), amount: "", mode: "cash", account_id: "", notes: "" });
   }, [open, expense]);
 
   const save = async () => {
     setSaving(true);
     setError(null);
-    const body = { ...form, amount: Number(form.amount), notes: form.notes || null };
+    const body = { ...form, amount: Number(form.amount), account_id: form.account_id ? Number(form.account_id) : null, notes: form.notes || null };
     try {
       await (expense ? api(`/expenses/${expense.id}`, { method: "PUT", body }) : api("/expenses", { body }));
       onSaved();
@@ -45,6 +48,9 @@ function ExpenseModal({ open, onClose, onSaved, expense, categories }: { open: b
           <Select value={form.mode} onChange={(e) => setForm({ ...form, mode: e.target.value as PaymentMode })}>
             {MODES.map((m) => <option key={m.value} value={m.value}>{m.label}</option>)}
           </Select>
+        </Field>
+        <Field label="Paid from" className="sm:col-span-2">
+          <MoneyAccountSelect key={`${open}-${expense?.id}`} value={form.account_id} onChange={(id) => setForm((f) => ({ ...f, account_id: id }))} mode={form.mode} />
         </Field>
         <Field label="Notes" className="sm:col-span-2"><Input value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} /></Field>
         <button type="submit" hidden />
@@ -99,13 +105,13 @@ export default function Expenses() {
           <Empty icon={<Receipt className="size-6" />} title="No expenses in this period" />
         ) : (
           <Table>
-            <thead><tr><th>Date</th><th>Category</th><th>Mode</th><th>Notes</th><th className="text-right!">Amount</th><th /></tr></thead>
+            <thead><tr><th>Date</th><th>Category</th><th>Paid from</th><th>Notes</th><th className="text-right!">Amount</th><th /></tr></thead>
             <tbody>
               {rows.map((e) => (
                 <tr key={e.id} className="hover:bg-slate-50">
                   <td className="whitespace-nowrap text-slate-500">{fmtDate(e.date)}</td>
                   <td className="font-medium text-slate-900">{e.category}</td>
-                  <td className="capitalize">{e.mode}</td>
+                  <td>{e.account_name ?? "—"} <span className="text-xs capitalize text-slate-400">{e.mode}</span></td>
                   <td className="text-slate-500">{e.notes || "—"}</td>
                   <td className="text-right font-medium tabular-nums">{inr(e.amount)}</td>
                   <td className="whitespace-nowrap text-right">

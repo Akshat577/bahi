@@ -1,16 +1,19 @@
+from datetime import datetime, timezone
+
 from fastapi import APIRouter, Depends, HTTPException, Response
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ..db import get_db
-from ..models import Business, Invoice, Party, Payment
+from ..models import Business, Invoice, JournalEntry, JournalLine, Party, Payment
 from ..schemas import LedgerEntry, LedgerOut, PartyIn, PartyOut
 from ..security import get_business
+from ..services.permissions import ensure_open, ensure_opening_editable, guard
 from ..services.audit import record, snapshot
 from ..services.ledger import party_balances
 from .common import owned
 
-router = APIRouter(prefix="/parties", tags=["parties"])
+router = APIRouter(prefix="/parties", dependencies=[guard("masters")], tags=["parties"])
 
 
 def _out(party: Party, movement: float) -> PartyOut:
@@ -38,6 +41,7 @@ def list_parties(
 
 @router.post("", response_model=PartyOut, status_code=201)
 def create(data: PartyIn, business: Business = Depends(get_business), db: Session = Depends(get_db)):
+    ensure_opening_editable(business, 0, data.opening_balance)
     party = Party(business_id=business.id, **data.model_dump())
     db.add(party)
     record(db, business, "create", party)
@@ -54,6 +58,7 @@ def get(party_id: int, business: Business = Depends(get_business), db: Session =
 @router.put("/{party_id}", response_model=PartyOut)
 def update(party_id: int, data: PartyIn, business: Business = Depends(get_business), db: Session = Depends(get_db)):
     party = owned(db, Party, party_id, business, "Party")
+    ensure_opening_editable(business, party.opening_balance, data.opening_balance)
     before = snapshot(party)
     for k, v in data.model_dump().items():
         setattr(party, k, v)
@@ -65,8 +70,10 @@ def update(party_id: int, data: PartyIn, business: Business = Depends(get_busine
 @router.delete("/{party_id}", status_code=204)
 def delete(party_id: int, business: Business = Depends(get_business), db: Session = Depends(get_db)):
     party = owned(db, Party, party_id, business, "Party")
-    used = db.scalar(select(Invoice.id).where(Invoice.party_id == party.id).limit(1)) or db.scalar(
-        select(Payment.id).where(Payment.party_id == party.id).limit(1)
+    used = (
+        db.scalar(select(Invoice.id).where(Invoice.party_id == party.id).limit(1))
+        or db.scalar(select(Payment.id).where(Payment.party_id == party.id).limit(1))
+        or db.scalar(select(JournalLine.id).where(JournalLine.party_id == party.id).limit(1))
     )
     if used:
         raise HTTPException(409, "This party has transactions. Delete those first.")
@@ -81,16 +88,20 @@ def ledger(party_id: int, business: Business = Depends(get_business), db: Sessio
     party = owned(db, Party, party_id, business, "Party")
     rows = []  # (date, created_at, kind, ref, invoice_id, debit, credit)
     for inv in db.scalars(select(Invoice).where(Invoice.party_id == party.id, Invoice.type != "estimate")):
-        if inv.type == "sale":
-            rows.append((inv.date, inv.created_at, "Sale", inv.number, inv.id, inv.total, 0))
+        kind = {"sale": "Sale", "purchase": "Purchase", "credit_note": "Credit note", "debit_note": "Debit note"}[inv.type]
+        if inv.type in ("sale", "debit_note"):
+            rows.append((inv.date, inv.created_at, kind, inv.number, inv.id, inv.total, 0))
         else:
-            rows.append((inv.date, inv.created_at, "Purchase", inv.number, inv.id, 0, inv.total))
+            rows.append((inv.date, inv.created_at, kind, inv.number, inv.id, 0, inv.total))
     for p in db.scalars(select(Payment).where(Payment.party_id == party.id)):
         ref = p.invoice.number if p.invoice else p.reference
         if p.direction == "in":
             rows.append((p.date, p.created_at, "Payment in", ref, p.invoice_id, 0, p.amount))
         else:
             rows.append((p.date, p.created_at, "Payment out", ref, p.invoice_id, p.amount, 0))
+    for line in db.scalars(select(JournalLine).join(JournalEntry).where(JournalLine.party_id == party.id)):
+        j = line.entry
+        rows.append((j.date, j.created_at, "Journal", j.number, None, line.debit, line.credit))
     rows.sort(key=lambda r: (r[0], r[1]))
 
     running = party.opening_balance
@@ -103,3 +114,12 @@ def ledger(party_id: int, business: Business = Depends(get_business), db: Sessio
             LedgerEntry(date=d, kind=kind, ref=ref, invoice_id=invoice_id, debit=debit, credit=credit, balance=running)
         )
     return LedgerOut(party=_out(party, running - party.opening_balance), entries=entries, closing_balance=running)
+
+
+@router.post("/{party_id}/reminded", response_model=PartyOut)
+def mark_reminded(party_id: int, business: Business = Depends(get_business), db: Session = Depends(get_db)):
+    """Record that a payment reminder was just sent, so the aging report can show when."""
+    party = owned(db, Party, party_id, business, "Party")
+    party.last_reminded_at = datetime.now(timezone.utc).replace(tzinfo=None)
+    db.commit()
+    return _out(party, party_balances(db, business.id).get(party.id, 0))

@@ -1,4 +1,4 @@
-import { ArrowLeft, ArrowRightLeft, IndianRupee, MessageCircle, Pencil, Printer, Trash2, X } from "lucide-react";
+import { ArrowLeft, ArrowRightLeft, IndianRupee, MessageCircle, Pencil, Printer, Trash2, Undo2, X } from "lucide-react";
 import { useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { HistoryCard } from "../components/audit";
@@ -11,12 +11,14 @@ import { useFetch } from "../lib/hooks";
 import type { Invoice, Party } from "../lib/types";
 import { DOC } from "./InvoiceList";
 
-const TITLE = { sale: "Tax Invoice", purchase: "Purchase Bill", estimate: "Estimate / Quotation" };
+const TITLE = { sale: "Tax Invoice", purchase: "Purchase Bill", estimate: "Estimate / Quotation", credit_note: "Credit Note", debit_note: "Debit Note" };
+// The return document for each kind of invoice, and where its form lives.
+const RETURN = { sale: { label: "Credit note", path: "/app/credit-notes/new" }, purchase: { label: "Debit note", path: "/app/debit-notes/new" } } as const;
 
 export default function InvoiceView() {
   const { id } = useParams();
   const navigate = useNavigate();
-  const { business } = useAuth();
+  const { business, can } = useAuth();
   const [paying, setPaying] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -31,6 +33,7 @@ export default function InvoiceView() {
   if (loadError || !data) return <ErrorNote message={loadError} />;
   const { inv, party } = data;
   const doc = DOC[inv.type];
+  const area = inv.type === "purchase" || inv.type === "debit_note" ? "purchases" : "sales";
 
   const run = async (fn: () => Promise<void>) => {
     setBusy(true);
@@ -71,7 +74,7 @@ export default function InvoiceView() {
       `Hello ${inv.party_name},`,
       `${TITLE[inv.type]} ${inv.number} dated ${fmtDate(inv.date)} from ${business?.name}.`,
       `Total: ${inr(inv.total)}`,
-      inv.type !== "estimate" && inv.balance_due > 0 ? `Balance due: ${inr(inv.balance_due)}${inv.due_date ? ` by ${fmtDate(inv.due_date)}` : ""}` : "",
+      doc.settles && inv.balance_due > 0 ? `Balance due: ${inr(inv.balance_due)}${inv.due_date ? ` by ${fmtDate(inv.due_date)}` : ""}` : "",
       "Thank you!",
     ].filter(Boolean).join("\n");
     const phone = party?.phone?.replace(/\D/g, "");
@@ -96,13 +99,16 @@ export default function InvoiceView() {
         <div className="flex flex-wrap gap-2">
           {inv.type === "estimate" && !inv.converted_to_id && <Button onClick={convert} loading={busy}><ArrowRightLeft className="size-4" /> Convert to sale</Button>}
           {inv.type === "estimate" && inv.converted_to_id && <Link to={`/app/invoices/${inv.converted_to_id}`}><Button variant="secondary">View sale invoice</Button></Link>}
-          {inv.type !== "estimate" && inv.balance_due > 0 && (
+          {doc.settles && inv.balance_due > 0 && (
             <Button onClick={() => setPaying(true)}><IndianRupee className="size-4" /> {inv.type === "sale" ? "Receive payment" : "Make payment"}</Button>
           )}
+          {(inv.type === "sale" || inv.type === "purchase") && inv.party_id && (
+            <Link to={`${RETURN[inv.type].path}?party=${inv.party_id}&against=${inv.id}`}><Button variant="secondary"><Undo2 className="size-4" /> {RETURN[inv.type].label}</Button></Link>
+          )}
           <Button variant="secondary" onClick={() => window.print()}><Printer className="size-4" /> Print / PDF</Button>
-          {inv.type !== "purchase" && <Button variant="secondary" onClick={whatsapp}><MessageCircle className="size-4" /> WhatsApp</Button>}
-          <Link to={`/app/invoices/${inv.id}/edit`}><Button variant="secondary"><Pencil className="size-4" /> Edit</Button></Link>
-          <Button variant="danger" onClick={remove} disabled={busy} aria-label="Delete"><Trash2 className="size-4" /></Button>
+          {(inv.type === "sale" || inv.type === "estimate" || inv.type === "credit_note") && <Button variant="secondary" onClick={whatsapp}><MessageCircle className="size-4" /> WhatsApp</Button>}
+          {can(area, "write") && <Link to={`/app/invoices/${inv.id}/edit`}><Button variant="secondary"><Pencil className="size-4" /> Edit</Button></Link>}
+          {can(area, "full") && <Button variant="danger" onClick={remove} disabled={busy} aria-label="Delete"><Trash2 className="size-4" /></Button>}
         </div>
       </div>
       <div className="no-print mb-4"><ErrorNote message={error} /></div>
@@ -133,6 +139,9 @@ export default function InvoiceView() {
               <p className="mt-1 text-lg font-semibold text-slate-900">{inv.number}</p>
               <p className="text-sm text-slate-600">Date: {fmtDate(inv.date)}</p>
               {inv.due_date && <p className="text-sm text-slate-600">Due: {fmtDate(inv.due_date)}</p>}
+              {inv.against_invoice_id && (
+                <p className="text-sm text-slate-600">Against: <Link to={`/app/invoices/${inv.against_invoice_id}`} className="text-brand-700 hover:underline">{inv.against_number}</Link></p>
+              )}
               <div className="no-print mt-2"><Badge tone={inv.status}>{inv.status}</Badge></div>
             </div>
           </div>
@@ -215,9 +224,12 @@ export default function InvoiceView() {
               )}
               {inv.round_off !== 0 && <div className="flex justify-between"><dt className="text-slate-500">Round off</dt><dd className="tabular-nums">{inr(inv.round_off)}</dd></div>}
               <div className="flex justify-between border-t-2 border-slate-800 pt-2 text-base font-bold text-slate-900"><dt>Total</dt><dd className="tabular-nums">{inr(inv.total)}</dd></div>
-              {inv.type !== "estimate" && (
+              {doc.settles && (
                 <>
                   <div className="flex justify-between"><dt className="text-slate-500">{inv.type === "sale" ? "Received" : "Paid"}</dt><dd className="tabular-nums">{inr(inv.amount_paid)}</dd></div>
+                  {inv.credited > 0 && (
+                    <div className="flex justify-between"><dt className="text-slate-500">{inv.type === "sale" ? "Credit notes" : "Debit notes"}</dt><dd className="tabular-nums">{inr(inv.credited)}</dd></div>
+                  )}
                   <div className="flex justify-between font-semibold"><dt>Balance</dt><dd className="tabular-nums">{inr(inv.balance_due)}</dd></div>
                 </>
               )}
@@ -242,7 +254,20 @@ export default function InvoiceView() {
         </Card>
 
         <div className="space-y-5">
-        {inv.type !== "estimate" && (
+        {inv.adjustments.length > 0 && (
+          <Card className="no-print h-fit p-5">
+            <h2 className="font-semibold text-slate-900">{inv.type === "sale" ? "Credit notes" : "Debit notes"}</h2>
+            <ul className="mt-3 divide-y divide-slate-100 text-sm">
+              {inv.adjustments.map((a) => (
+                <li key={a.id} className="flex justify-between py-2">
+                  <Link to={`/app/invoices/${a.id}`} className="text-brand-700 hover:underline">{a.number}</Link>
+                  <span className="text-slate-500">{fmtDate(a.date)} · <span className="tabular-nums text-slate-800">{inr(a.total)}</span></span>
+                </li>
+              ))}
+            </ul>
+          </Card>
+        )}
+        {doc.settles && (
           <Card className="no-print h-fit p-5">
             <h2 className="font-semibold text-slate-900">Payments</h2>
             {inv.payments.length === 0 ? (

@@ -1,4 +1,4 @@
-export type InvoiceType = "sale" | "purchase" | "estimate";
+export type InvoiceType = "sale" | "purchase" | "estimate" | "credit_note" | "debit_note";
 export type PaymentMode = "cash" | "upi" | "bank" | "cheque" | "card";
 
 export interface User {
@@ -17,11 +17,16 @@ export interface Business {
   state: string | null;
   sale_prefix: string;
   estimate_prefix: string;
+  credit_note_prefix: string;
+  debit_note_prefix: string;
   purchase_prefix: string;
   bank_details: string | null;
   terms: string | null;
   next_sale_no: number;
   next_estimate_no: number;
+  next_credit_note_no: number;
+  next_debit_note_no: number;
+  lock_date: string | null;
   next_purchase_no: number;
 }
 
@@ -36,6 +41,7 @@ export interface Party {
   state: string | null;
   opening_balance: number;
   balance: number;
+  last_reminded_at: string | null;
   created_at: string;
 }
 
@@ -79,8 +85,12 @@ export interface InvoiceSummary {
   total: number;
   amount_paid: number;
   balance_due: number;
-  status: "paid" | "partial" | "unpaid" | "overdue" | "open" | "converted";
+  status: "paid" | "partial" | "unpaid" | "overdue" | "open" | "converted" | "issued";
   converted_to_id: number | null;
+  against_invoice_id: number | null;
+  against_number: string | null;
+  /** Credit/debit notes raised against this sale or purchase. */
+  credited: number;
 }
 
 export interface Invoice extends InvoiceSummary {
@@ -96,6 +106,7 @@ export interface Invoice extends InvoiceSummary {
   notes: string | null;
   lines: Line[];
   payments: Payment[];
+  adjustments: { id: number; type: InvoiceType; number: string; date: string; total: number }[];
 }
 
 export interface Payment {
@@ -108,6 +119,8 @@ export interface Payment {
   date: string;
   amount: number;
   mode: PaymentMode;
+  account_id: number | null;
+  account_name: string | null;
   reference: string | null;
   notes: string | null;
 }
@@ -118,6 +131,8 @@ export interface Expense {
   date: string;
   amount: number;
   mode: PaymentMode;
+  account_id: number | null;
+  account_name: string | null;
   notes: string | null;
 }
 
@@ -136,10 +151,48 @@ export interface AuditEntry {
   created_at: string;
   user_name: string;
   action: "create" | "update" | "delete";
-  entity_type: "party" | "item" | "sale" | "purchase" | "estimate" | "payment" | "expense" | "business";
+  entity_type: "party" | "item" | "sale" | "purchase" | "estimate" | "credit_note" | "debit_note" | "payment" | "expense" | "business" | "account" | "journal";
   entity_id: number;
   label: string;
   /** field → [before, after] */
   changes: Record<string, [unknown, unknown]>;
   exists: boolean;
+}
+
+export type AccountType = "asset" | "liability" | "equity" | "income" | "expense";
+
+export interface Account {
+  id: number;
+  name: string;
+  type: AccountType;
+  subtype: "cash" | "bank" | "receivable" | "payable" | "tax" | null;
+  system_key: string | null;
+  is_system: boolean;
+  /** Debit-positive. */
+  opening_balance: number;
+  details: string | null;
+  /** Debit-positive, as of today. */
+  balance: number;
+}
+
+export interface JournalEntry {
+  id: number;
+  number: string;
+  date: string;
+  narration: string | null;
+  total: number;
+  lines: { id: number; account_id: number; account_name: string; party_id: number | null; party_name: string | null; debit: number; credit: number }[];
+}
+
+export type Area = "masters" | "sales" | "purchases" | "payments" | "expenses" | "accounting" | "banking" | "gst" | "reports" | "audit" | "settings" | "team";
+export type Level = "read" | "write" | "full";
+
+export interface Me {
+  user: User;
+  business: Business;
+  role: "owner" | "accountant" | "staff" | "ca";
+  role_label: string;
+  permissions: Partial<Record<Area, Level>>;
+  can_lock: boolean;
+  businesses: { id: number; name: string; role: string }[];
 }

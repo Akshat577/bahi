@@ -1,8 +1,10 @@
-"""Create a demo account with sample data: demo@bahi.app / demo1234.
+"""Create a demo business with sample data.
 
-Run from the backend folder: python seed.py  (use --reset to wipe the demo account first)
+Logins (password demo1234): demo@bahi.app (owner), staff@bahi.app (billing staff), ca@bahi.app (CA).
+Run from the backend folder: python seed.py  (use --reset to wipe the demo accounts first)
 """
 
+import json
 import sys
 from datetime import date, timedelta
 
@@ -13,6 +15,14 @@ from app.main import app
 from app.models import User
 
 EMAIL, PASSWORD = "demo@bahi.app", "demo1234"
+TEAM = [("Priya Nair", "staff@bahi.app", "staff"), ("CA Anil Mehta", "ca@bahi.app", "ca")]
+
+
+def gstin(first14: str) -> str:
+    """Add the check digit, so demo GSTINs pass validation."""
+    chars = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+    total = sum((lambda p: p // 36 + p % 36)(chars.index(ch) * (2 if i % 2 else 1)) for i, ch in enumerate(first14))
+    return first14 + chars[(36 - total % 36) % 36]
 
 
 def main() -> None:
@@ -23,7 +33,11 @@ def main() -> None:
         return
     if existing:
         db.delete(existing)
-        db.commit()
+    for _, email, _ in TEAM:
+        member = db.query(User).filter_by(email=email).first()
+        if member:
+            db.delete(member)
+    db.commit()
     db.close()
 
     c = TestClient(app)
@@ -38,23 +52,32 @@ def main() -> None:
         r.raise_for_status()
         return r.json()
 
+    business_gstin = gstin("29ABCDE1234F1Z")
     c.put("/api/business", json={
-        "name": "Kumar Electronics", "gstin": "29ABCDE1234F1Z5", "phone": "9876543210", "email": EMAIL,
+        "name": "Kumar Electronics", "gstin": business_gstin, "phone": "9876543210", "email": EMAIL,
         "address": "12, MG Road, Bengaluru 560001", "state": "29-Karnataka",
         "bank_details": "HDFC Bank · A/c 50100123456789 · IFSC HDFC0001234",
         "terms": "Goods once sold will not be taken back. Payment due within 15 days.",
         "sale_prefix": "INV-", "estimate_prefix": "EST-", "purchase_prefix": "PUR-",
     }).raise_for_status()
 
+    # Cash and bank: opening balances, and a second bank account.
+    accounts = {a["system_key"] or a["name"]: a for a in c.get("/api/accounts").json()}
+    c.put(f"/api/accounts/{accounts['cash']['id']}", json={**accounts["cash"], "opening_balance": 25000}).raise_for_status()
+    c.put(f"/api/accounts/{accounts['bank']['id']}", json={**accounts["bank"], "name": "HDFC Current A/c",
+          "opening_balance": 150000, "details": "A/c 50100123456789 · IFSC HDFC0001234"}).raise_for_status()
+    sbi = post("/api/accounts", {"name": "SBI Savings A/c", "type": "asset", "subtype": "bank",
+                                 "details": "A/c 30211223344 · IFSC SBIN0000813"})
+
     customers = [
-        post("/api/parties", {"name": "Sharma Traders", "phone": "9811111111", "gstin": "29AAACS1111A1Z1",
+        post("/api/parties", {"name": "Sharma Traders", "phone": "9811111111", "gstin": gstin("29AAACS1111A1Z"),
                               "state": "29-Karnataka", "address": "Jayanagar, Bengaluru"}),
         post("/api/parties", {"name": "Patel Stores", "phone": "9822222222", "state": "27-Maharashtra",
-                              "gstin": "27AAACP2222B1Z2", "address": "Andheri, Mumbai"}),
+                              "gstin": gstin("27AAACP2222B1Z"), "address": "Andheri, Mumbai"}),
         post("/api/parties", {"name": "Anita Rao", "phone": "9833333333", "state": "29-Karnataka"}),
     ]
     supplier = post("/api/parties", {"name": "Delta Distributors", "party_type": "supplier", "phone": "9844444444",
-                                     "gstin": "29AAACD4444C1Z4", "state": "29-Karnataka", "opening_balance": -15000})
+                                     "gstin": gstin("29AAACD4444C1Z"), "state": "29-Karnataka", "opening_balance": -15000})
 
     items = [
         post("/api/items", {"name": "LED Bulb 9W", "code": "LB9", "hsn": "8539", "unit": "PCS", "sale_price": 120,
@@ -104,6 +127,17 @@ def main() -> None:
                            (15, "Transport", 900), (2, "Rent", 18000), (1, "Salary", 22000)]:
         post("/api/expenses", {"category": cat, "date": ago(days), "amount": amt, "mode": "bank"})
 
+    # Manual journal vouchers: capital, a cash deposit, and a discount written off a customer's balance.
+    discount = post("/api/accounts", {"name": "Discount Allowed", "type": "expense"})
+    for days, narration, lines in [
+        (145, "Owner's capital introduced", [(sbi["id"], None, 100000, 0), (accounts["capital"]["id"], None, 0, 100000)]),
+        (35, "Cash deposited into HDFC", [(accounts["bank"]["id"], None, 10000, 0), (accounts["cash"]["id"], None, 0, 10000)]),
+        (10, "Discount allowed on settlement", [(discount["id"], None, 411, 0),
+                                                (accounts["ar"]["id"], customers[0]["id"], 0, 411)]),
+    ]:
+        post("/api/journals", {"date": ago(days), "narration": narration, "lines": [
+            {"account_id": a, "party_id": p, "debit": d, "credit": cr} for a, p, d, cr in lines]})
+
     # A few edits, so the audit log has before/after changes to show.
     bulb = next(i for i in c.get("/api/items").json() if i["id"] == items[0]["id"])  # current stock, not opening
     c.put(f"/api/items/{bulb['id']}", json={**bulb, "sale_price": 125}).raise_for_status()
@@ -118,7 +152,66 @@ def main() -> None:
                                                "party_id": inv["party_id"], "lines": lines,
                                                "notes": "Customer asked for 5 more bulbs"}).raise_for_status()
 
-    print(f"Seeded demo account: {EMAIL} / {PASSWORD}")
+    # A sales return against the first invoice.
+    first_sale = next(i for i in c.get("/api/invoices", params={"type": "sale"}).json() if i["number"] == "INV-1")
+    post("/api/invoices", {"type": "credit_note", "date": ago(125), "party_id": customers[0]["id"],
+                           "against_invoice_id": first_sale["id"], "notes": "5 bulbs returned: defective",
+                           "lines": [line(items[0], 5)]})
+
+    # Team: billing staff and the CA.
+    for name, email, role in TEAM:
+        post("/api/team", {"name": name, "email": email, "role": role, "password": PASSWORD})
+
+    # Last month's purchases from Delta, then its GSTR-2B: one match, one amount mismatch, one bill missing.
+    first_of_month = today.replace(day=1)
+    last_month = first_of_month - timedelta(days=1)
+    lm = lambda day: last_month.replace(day=day).isoformat()  # noqa: E731
+    for number, day, qty in [("DD-0118", 4, 40), ("DD-0119", 12, 10), ("DD-0125", 25, 5)]:
+        post("/api/invoices", {"type": "purchase", "number": number, "date": lm(day), "party_id": supplier["id"],
+                               "lines": [line(items[3], qty * 10, "purchase_price")]})
+    def doc(num, day, taxable):
+        tax = round(taxable * 0.09, 2)
+        return {"inum": num, "dt": last_month.replace(day=day).strftime("%d-%m-%Y"), "val": round(taxable + 2 * tax),
+                "typ": "R", "pos": "29", "rev": "N", "itcavl": "Y",
+                "items": [{"num": 1, "rt": 18, "txval": taxable, "igst": 0, "cgst": tax, "sgst": tax, "cess": 0}]}
+    gstr2b = {"data": {"gstin": business_gstin, "rtnprd": last_month.strftime("%m%Y"), "docdata": {"b2b": [
+        {"ctin": supplier["gstin"], "trdnm": "DELTA DISTRIBUTORS", "inv": [
+            doc("DD/118", 4, 11200), doc("DD/119", 12, 3080), doc("DD/121", 18, 4200)]},
+    ]}}}
+    c.post("/api/gst/2b/import", files={"file": ("GSTR2B_demo.json", json.dumps(gstr2b).encode(), "application/json")}).raise_for_status()
+
+    # An HDFC statement for the last 45 days: everything the books have (bar one uncleared cheque),
+    # plus lines only the bank knows about.
+    hdfc = accounts["bank"]["id"]
+    start = today - timedelta(days=45)
+    ledger = c.get(f"/api/reports/ledger/{hdfc}", params={"date_from": start.isoformat()}).json()
+    rows, balance = [], ledger["opening"]
+    uncleared = max((e for e in ledger["entries"] if e["credit"]), key=lambda e: e["date"], default=None)
+    for e in ledger["entries"]:
+        if e is uncleared:
+            continue
+        who = (e["party"] or e["against"] or "").upper()
+        text = {"Receipt": f"UPI-{who[:14]}-{who.split()[0].lower()}@okhdfcbank-HDFC0000123-{e['date'].replace('-', '')}",
+                "Payment": f"NEFT DR-HDFC0000123-{who}-NETBANK", "Expense": f"IMPS-{e['narration'][:20].upper()}-P2A"}.get(
+            e["kind"], "CASH DEPOSIT BRANCH 0123" if e["debit"] else f"TRF {e['narration'][:24].upper()}")
+        rows.append((e["date"], text, e["credit"], e["debit"]))
+    for days, text, out_amt, in_amt in [
+        (40, "SMS ALERT CHGS INCL GST", 17.7, 0), (30, "INT.PD:50100123456789:QTR", 0, 812),
+        (18, "UPI-PATEL STORES-patel@okicici-ICIC0001-6023", 0, 1500), (9, "UPI-SWIGGY-swiggy@axisbank-UTIB0000-6099", 640, 0),
+        (6, "ATW-512345XXXXXX1234-S1ANBG12-BANGALORE", 5000, 0), (3, "DEBIT CARD ANNUAL FEE", 590, 0),
+    ]:
+        rows.append(((today - timedelta(days=days)).isoformat(), text, out_amt, in_amt))
+    rows.sort(key=lambda r: r[0])
+    csv_lines = ["HDFC BANK Ltd.,,,,,,", "Date,Narration,Chq./Ref.No.,Value Dt,Withdrawal Amt.,Deposit Amt.,Closing Balance"]
+    for d, text, out_amt, in_amt in rows:
+        balance = round(balance - out_amt + in_amt, 2)
+        dd = date.fromisoformat(d).strftime("%d/%m/%y")
+        csv_lines.append(f'{dd},"{text}",,{dd},{out_amt or ""},{in_amt or ""},{balance}')
+    c.post("/api/bank/import", data={"account_id": str(hdfc), "use_ai": "false"},
+           files={"file": ("HDFC_statement.csv", "\n".join(csv_lines).encode(), "text/csv")}).raise_for_status()
+
+    print(f"Seeded demo business. Logins (password {PASSWORD}): {EMAIL} (owner), "
+          + ", ".join(f"{e} ({r})" for _, e, r in TEAM))
 
 
 if __name__ == "__main__":

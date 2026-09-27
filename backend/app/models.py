@@ -1,6 +1,6 @@
 from datetime import date, datetime, timezone
 
-from sqlalchemy import JSON, ForeignKey, String, Text, UniqueConstraint
+from sqlalchemy import JSON, ForeignKey, Index, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from .db import Base
@@ -39,8 +39,15 @@ class Business(Base):
     next_estimate_no: Mapped[int] = mapped_column(default=1)
     purchase_prefix: Mapped[str] = mapped_column(String(20), default="PUR-")
     next_purchase_no: Mapped[int] = mapped_column(default=1)
+    next_journal_no: Mapped[int] = mapped_column(default=1)
+    credit_note_prefix: Mapped[str] = mapped_column(String(20), default="CN-")
+    next_credit_note_no: Mapped[int] = mapped_column(default=1)
+    debit_note_prefix: Mapped[str] = mapped_column(String(20), default="DN-")
+    next_debit_note_no: Mapped[int] = mapped_column(default=1)
     bank_details: Mapped[str | None] = mapped_column(Text)
     terms: Mapped[str | None] = mapped_column(Text)
+    # Nothing dated on or before this day can be created, changed or deleted.
+    lock_date: Mapped[date | None]
 
     owner: Mapped[User] = relationship(back_populates="business")
 
@@ -59,6 +66,7 @@ class Party(Base):
     state: Mapped[str | None] = mapped_column(String(60))
     # Positive: the party owes us. Negative: we owe the party.
     opening_balance: Mapped[float] = mapped_column(default=0)
+    last_reminded_at: Mapped[datetime | None]
     created_at: Mapped[datetime] = mapped_column(default=utcnow)
 
 
@@ -81,7 +89,10 @@ class Item(Base):
 
 
 class Invoice(Base):
-    """Sale invoices, purchase bills and estimates share one table; `type` tells them apart."""
+    """Sales, purchases, estimates and credit/debit notes share one table; `type` tells them apart.
+
+    A credit note is a sale return (it reduces what a customer owes); a debit note is a purchase return.
+    """
 
     __tablename__ = "invoices"
     __table_args__ = (UniqueConstraint("business_id", "type", "number"),)
@@ -106,6 +117,8 @@ class Invoice(Base):
     amount_paid: Mapped[float] = mapped_column(default=0)
     notes: Mapped[str | None] = mapped_column(Text)
     converted_to_id: Mapped[int | None] = mapped_column(ForeignKey("invoices.id", ondelete="SET NULL"))
+    # For credit/debit notes: the sale or purchase being returned against.
+    against_invoice_id: Mapped[int | None] = mapped_column(ForeignKey("invoices.id", ondelete="SET NULL"), index=True)
     created_at: Mapped[datetime] = mapped_column(default=utcnow)
 
     party: Mapped[Party | None] = relationship()
@@ -113,19 +126,42 @@ class Invoice(Base):
         back_populates="invoice", cascade="all, delete-orphan", order_by="InvoiceLine.id"
     )
     payments: Mapped[list["Payment"]] = relationship(back_populates="invoice", cascade="all, delete-orphan")
+    against: Mapped["Invoice | None"] = relationship(
+        remote_side="Invoice.id", foreign_keys="Invoice.against_invoice_id", back_populates="adjustments"
+    )
+    adjustments: Mapped[list["Invoice"]] = relationship(
+        foreign_keys="Invoice.against_invoice_id", back_populates="against", order_by="Invoice.id"
+    )
 
     @property
     def party_name(self) -> str:
         return self.party.name if self.party else "Cash"
 
     @property
+    def is_note(self) -> bool:
+        return self.type in ("credit_note", "debit_note")
+
+    @property
+    def credited(self) -> float:
+        """Credit/debit notes raised against this sale or purchase."""
+        return round(sum(n.total for n in self.adjustments), 2) if self.type in ("sale", "purchase") else 0.0
+
+    @property
+    def against_number(self) -> str | None:
+        return self.against.number if self.against else None
+
+    @property
     def balance_due(self) -> float:
-        return 0.0 if self.type == "estimate" else round(self.total - self.amount_paid, 2)
+        if self.type == "estimate" or self.is_note:
+            return 0.0  # notes settle through the party's balance, not on their own
+        return max(round(self.total - self.amount_paid - self.credited, 2), 0.0)
 
     @property
     def status(self) -> str:
         if self.type == "estimate":
             return "converted" if self.converted_to_id else "open"
+        if self.is_note:
+            return "issued"
         if self.balance_due <= 0.005:
             return "paid"
         if self.due_date and self.due_date < date.today():
@@ -164,12 +200,19 @@ class Payment(Base):
     date: Mapped[date]
     amount: Mapped[float]
     mode: Mapped[str] = mapped_column(String(20), default="cash")
+    # The cash or bank account the money went into or came out of.
+    account_id: Mapped[int | None] = mapped_column(ForeignKey("accounts.id"), index=True)
     reference: Mapped[str | None] = mapped_column(String(100))
     notes: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(default=utcnow)
 
     party: Mapped[Party | None] = relationship()
     invoice: Mapped[Invoice | None] = relationship(back_populates="payments")
+    account: Mapped["Account | None"] = relationship()
+
+    @property
+    def account_name(self) -> str | None:
+        return self.account.name if self.account else None
 
     @property
     def party_name(self) -> str:
@@ -185,12 +228,20 @@ class Expense(Base):
 
     id: Mapped[int] = mapped_column(primary_key=True)
     business_id: Mapped[int] = mapped_column(ForeignKey("businesses.id", ondelete="CASCADE"), index=True)
+    # Also the name of the expense account it posts to (see services/accounting.expense_account).
     category: Mapped[str] = mapped_column(String(100))
     date: Mapped[date]
     amount: Mapped[float]
     mode: Mapped[str] = mapped_column(String(20), default="cash")
+    account_id: Mapped[int | None] = mapped_column(ForeignKey("accounts.id"), index=True)  # paid from
     notes: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(default=utcnow)
+
+    account: Mapped["Account | None"] = relationship()
+
+    @property
+    def account_name(self) -> str | None:
+        return self.account.name if self.account else None
 
 
 class AuditLog(Base):
@@ -210,3 +261,153 @@ class AuditLog(Base):
     # {field: [before, after]}; before is null on create, after is null on delete.
     changes: Mapped[dict] = mapped_column(JSON, default=dict)
     created_at: Mapped[datetime] = mapped_column(default=utcnow, index=True)
+
+
+class Account(Base):
+    """A ledger account. System accounts (system_key set) are created for every business and can't be deleted."""
+
+    __tablename__ = "accounts"
+    __table_args__ = (UniqueConstraint("business_id", "system_key"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    business_id: Mapped[int] = mapped_column(ForeignKey("businesses.id", ondelete="CASCADE"), index=True)
+    name: Mapped[str] = mapped_column(String(120))
+    type: Mapped[str] = mapped_column(String(20))  # asset | liability | equity | income | expense
+    subtype: Mapped[str | None] = mapped_column(String(20))  # cash | bank | receivable | payable | tax
+    system_key: Mapped[str | None] = mapped_column(String(30))
+    # Debit-positive: an asset's opening balance is positive, a liability's negative.
+    opening_balance: Mapped[float] = mapped_column(default=0)
+    details: Mapped[str | None] = mapped_column(Text)  # e.g. bank account number and IFSC
+    created_at: Mapped[datetime] = mapped_column(default=utcnow)
+
+    @property
+    def is_system(self) -> bool:
+        return self.system_key is not None
+
+
+class JournalEntry(Base):
+    """A manual journal voucher. Sales, purchases, payments and expenses post automatically and aren't stored here."""
+
+    __tablename__ = "journal_entries"
+    __table_args__ = (Index("ix_journal_entries_business_date", "business_id", "date"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    business_id: Mapped[int] = mapped_column(ForeignKey("businesses.id", ondelete="CASCADE"), index=True)
+    number: Mapped[str] = mapped_column(String(30))
+    date: Mapped[date]
+    narration: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(default=utcnow)
+
+    lines: Mapped[list["JournalLine"]] = relationship(
+        back_populates="entry", cascade="all, delete-orphan", order_by="JournalLine.id"
+    )
+
+    @property
+    def total(self) -> float:
+        return round(sum(line.debit for line in self.lines), 2)
+
+
+class JournalLine(Base):
+    __tablename__ = "journal_lines"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    entry_id: Mapped[int] = mapped_column(ForeignKey("journal_entries.id", ondelete="CASCADE"), index=True)
+    account_id: Mapped[int] = mapped_column(ForeignKey("accounts.id"), index=True)
+    # Required on Sundry Debtors/Creditors lines, so the party's balance moves too.
+    party_id: Mapped[int | None] = mapped_column(ForeignKey("parties.id"), index=True)
+    debit: Mapped[float] = mapped_column(default=0)
+    credit: Mapped[float] = mapped_column(default=0)
+
+    entry: Mapped[JournalEntry] = relationship(back_populates="lines")
+    account: Mapped[Account] = relationship()
+    party: Mapped[Party | None] = relationship()
+
+    @property
+    def account_name(self) -> str:
+        return self.account.name
+
+    @property
+    def party_name(self) -> str | None:
+        return self.party.name if self.party else None
+
+
+class Membership(Base):
+    """Who can use a business, and in what role. The owner has a membership too."""
+
+    __tablename__ = "memberships"
+    __table_args__ = (UniqueConstraint("user_id", "business_id"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    business_id: Mapped[int] = mapped_column(ForeignKey("businesses.id", ondelete="CASCADE"), index=True)
+    role: Mapped[str] = mapped_column(String(20))  # owner | accountant | staff | ca
+    created_at: Mapped[datetime] = mapped_column(default=utcnow)
+
+    user: Mapped[User] = relationship()
+    business: Mapped[Business] = relationship()
+
+
+class BankStatement(Base):
+    """One uploaded statement file for a cash/bank account."""
+
+    __tablename__ = "bank_statements"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    business_id: Mapped[int] = mapped_column(ForeignKey("businesses.id", ondelete="CASCADE"), index=True)
+    account_id: Mapped[int] = mapped_column(ForeignKey("accounts.id"), index=True)
+    filename: Mapped[str] = mapped_column(String(255))
+    source: Mapped[str] = mapped_column(String(10))  # csv | xlsx | pdf
+    period_from: Mapped[date | None]
+    period_to: Mapped[date | None]
+    closing_balance: Mapped[float | None]
+    uploaded_by: Mapped[str] = mapped_column(String(100))
+    created_at: Mapped[datetime] = mapped_column(default=utcnow)
+
+    lines: Mapped[list["BankLine"]] = relationship(back_populates="statement", cascade="all, delete-orphan")
+
+
+class BankLine(Base):
+    """A statement row, and what it was reconciled to.
+
+    status: unmatched (needs review) | matched (to an entry already in the books) |
+            booked (an entry was created from it) | ignored
+    """
+
+    __tablename__ = "bank_lines"
+    __table_args__ = (UniqueConstraint("account_id", "fingerprint"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    business_id: Mapped[int] = mapped_column(ForeignKey("businesses.id", ondelete="CASCADE"), index=True)
+    statement_id: Mapped[int] = mapped_column(ForeignKey("bank_statements.id", ondelete="CASCADE"), index=True)
+    account_id: Mapped[int] = mapped_column(ForeignKey("accounts.id"), index=True)
+    date: Mapped[date]
+    description: Mapped[str] = mapped_column(Text)
+    reference: Mapped[str | None] = mapped_column(String(100))
+    amount: Mapped[float]  # positive = money in, negative = money out
+    balance: Mapped[float | None]  # running balance printed on the statement
+    fingerprint: Mapped[str] = mapped_column(String(64))  # stops the same row being imported twice
+    status: Mapped[str] = mapped_column(String(12), default="unmatched", index=True)
+    match_type: Mapped[str | None] = mapped_column(String(10))  # payment | expense | journal
+    match_id: Mapped[int | None]
+    # {"kind", "party_id", "account_id", "account_name", "confidence", "source", "reason"}
+    suggestion: Mapped[dict | None] = mapped_column(JSON)
+    # What the user actually booked, so similar lines can be suggested the same way next time.
+    booked_as: Mapped[dict | None] = mapped_column(JSON)
+    created_at: Mapped[datetime] = mapped_column(default=utcnow)
+
+    statement: Mapped[BankStatement] = relationship(back_populates="lines")
+
+
+class GstrImport(Base):
+    """A GSTR-2B (or 2A) file downloaded from the GST portal, normalised into a list of supplier documents."""
+
+    __tablename__ = "gstr_imports"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    business_id: Mapped[int] = mapped_column(ForeignKey("businesses.id", ondelete="CASCADE"), index=True)
+    kind: Mapped[str] = mapped_column(String(5))  # 2B | 2A
+    period: Mapped[str] = mapped_column(String(6))  # MMYYYY, as the portal writes it
+    filename: Mapped[str] = mapped_column(String(255))
+    docs: Mapped[list] = mapped_column(JSON)
+    uploaded_by: Mapped[str] = mapped_column(String(100))
+    created_at: Mapped[datetime] = mapped_column(default=utcnow)

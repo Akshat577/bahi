@@ -6,10 +6,11 @@ from ..db import get_db
 from ..models import Business, Item
 from ..schemas import ItemIn, ItemOut
 from ..security import get_business
+from ..services.permissions import ensure_open, ensure_opening_editable, guard
 from ..services.audit import record, snapshot
 from .common import owned
 
-router = APIRouter(prefix="/items", tags=["items"])
+router = APIRouter(prefix="/items", dependencies=[guard("masters")], tags=["items"])
 
 
 @router.get("", response_model=list[ItemOut])

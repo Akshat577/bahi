@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { api } from "../lib/api";
 import { isoDate } from "../lib/format";
 import type { Party, Payment, PaymentMode } from "../lib/types";
+import MoneyAccountSelect from "./MoneyAccountSelect";
 import { Button, ErrorNote, Field, Input, Modal, Select } from "./ui";
 
 export const MODES: { value: PaymentMode; label: string }[] = [
@@ -28,6 +29,7 @@ export default function PaymentModal({
   const [amount, setAmount] = useState("");
   const [date, setDate] = useState(isoDate());
   const [mode, setMode] = useState<PaymentMode>("cash");
+  const [accountId, setAccountId] = useState("");
   const [reference, setReference] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -49,7 +51,7 @@ export default function PaymentModal({
       const p = await api<Payment>("/payments", {
         body: {
           direction, party_id: party ? Number(party) : null, invoice_id: invoice?.id ?? null,
-          amount: Number(amount), date, mode, reference: reference || null,
+          amount: Number(amount), date, mode, account_id: accountId ? Number(accountId) : null, reference: reference || null,
         },
       });
       onSaved(p);
@@ -93,6 +95,9 @@ export default function PaymentModal({
           <Select value={mode} onChange={(e) => setMode(e.target.value as PaymentMode)}>
             {MODES.map((m) => <option key={m.value} value={m.value}>{m.label}</option>)}
           </Select>
+        </Field>
+        <Field label={direction === "in" ? "Received in" : "Paid from"}>
+          <MoneyAccountSelect key={String(open)} value={accountId} onChange={setAccountId} mode={mode} />
         </Field>
         <Field label="Reference no.">
           <Input value={reference} onChange={(e) => setReference(e.target.value)} placeholder="UTR / cheque no." />

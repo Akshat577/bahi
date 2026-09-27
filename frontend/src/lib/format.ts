@@ -72,3 +72,16 @@ export function downloadCsv(filename: string, rows: (string | number | null | un
   a.click();
   URL.revokeObjectURL(a.href);
 }
+
+/** A debit-positive balance as "₹1,200.00 Dr" / "₹1,200.00 Cr". */
+export function drcr(n: number) {
+  if (Math.abs(n) < 0.005) return inr(0);
+  return `${inr(Math.abs(n))} ${n > 0 ? "Dr" : "Cr"}`;
+}
+
+/** Indian financial year (April–March) containing `d`, as ISO dates. */
+export function financialYear(d = new Date(), offset = 0) {
+  const start = d.getMonth() >= 3 ? d.getFullYear() : d.getFullYear() - 1;
+  const y = start + offset;
+  return { from: `${y}-04-01`, to: `${y + 1}-03-31` };
+}

@@ -1,9 +1,13 @@
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Response
+from pydantic import BaseModel, Field
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ..db import get_db
-from ..models import Business, User
+from ..models import Business, Membership, User
 from ..schemas import LoginIn, MeOut, RegisterIn, TokenOut
+from ..services.accounting import ensure_chart
+from ..services.permissions import CAN_LOCK, ROLE_LABEL, permissions
 from ..security import create_token, get_business, get_current_user, hash_password, verify_password
 
 router = APIRouter(prefix="/auth", tags=["auth"])
@@ -17,6 +21,9 @@ def register(data: RegisterIn, db: Session = Depends(get_db)):
     user = User(name=data.name.strip(), email=email, password_hash=hash_password(data.password))
     user.business = Business(name=data.business_name.strip(), email=email)
     db.add(user)
+    db.flush()
+    db.add(Membership(user_id=user.id, business_id=user.business.id, role="owner"))
+    ensure_chart(db, user.business)
     db.commit()
     return TokenOut(access_token=create_token(user.id), user=user)
 
@@ -30,5 +37,29 @@ def login(data: LoginIn, db: Session = Depends(get_db)):
 
 
 @router.get("/me", response_model=MeOut)
-def me(user: User = Depends(get_current_user), business: Business = Depends(get_business)):
-    return MeOut(user=user, business=business)
+def me(user: User = Depends(get_current_user), business: Business = Depends(get_business), db: Session = Depends(get_db)):
+    rows = db.execute(
+        select(Membership.business_id, Business.name, Membership.role)
+        .join(Business, Business.id == Membership.business_id)
+        .where(Membership.user_id == user.id)
+        .order_by(Membership.role != "owner", Business.name)
+    )
+    return MeOut(
+        user=user, business=business, role=business.role, role_label=ROLE_LABEL.get(business.role, business.role),
+        permissions=permissions(business.role), can_lock=business.role in CAN_LOCK,
+        businesses=[{"id": bid, "name": name, "role": role} for bid, name, role in rows],
+    )
+
+
+class PasswordIn(BaseModel):
+    current_password: str
+    new_password: str = Field(min_length=6, max_length=128)
+
+
+@router.post("/password", status_code=204)
+def change_password(data: PasswordIn, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    if not verify_password(data.current_password, user.password_hash):
+        raise HTTPException(400, "Current password is incorrect")
+    user.password_hash = hash_password(data.new_password)
+    db.commit()
+    return Response(status_code=204)

@@ -8,8 +8,8 @@ import type { AuditEntry } from "../lib/types";
 import { Badge, Card, cx } from "./ui";
 
 export const ENTITY_LABEL: Record<AuditEntry["entity_type"], string> = {
-  party: "Party", item: "Item", sale: "Sale invoice", purchase: "Purchase bill", estimate: "Estimate",
-  payment: "Payment", expense: "Expense", business: "Business settings",
+  party: "Party", item: "Item", sale: "Sale invoice", purchase: "Purchase bill", estimate: "Estimate", credit_note: "Credit note", debit_note: "Debit note",
+  payment: "Payment", expense: "Expense", business: "Business settings", account: "Account", journal: "Journal voucher",
 };
 
 export const ACTION_LABEL = { create: "Created", update: "Edited", delete: "Deleted" } as const;
@@ -23,7 +23,9 @@ const FIELD_LABEL: Record<string, string> = {
   total: "Total", amount_paid: "Amount paid", converted_to: "Converted to", direction: "Direction",
   invoice: "Invoice", amount: "Amount", mode: "Mode", reference: "Reference", category: "Category",
   sale_prefix: "Sale prefix", estimate_prefix: "Estimate prefix", purchase_prefix: "Purchase prefix",
-  bank_details: "Bank details", terms: "Terms",
+  credit_note_prefix: "Credit note prefix", debit_note_prefix: "Debit note prefix", against: "Against",
+  bank_details: "Bank details", terms: "Terms", account: "Cash/bank account", narration: "Narration",
+  type: "Account type", subtype: "Kind", details: "Details",
 };
 const MONEY = new Set(["opening_balance", "sale_price", "purchase_price", "total", "amount_paid", "amount"]);
 const DATES = new Set(["date", "due_date"]);
@@ -37,19 +39,21 @@ export function formatValue(field: string, v: unknown): string {
   if (field === "tax_rate") return `${v}%`;
   if (DATES.has(field) && typeof v === "string") return fmtDate(v);
   if (field === "direction") return v === "in" ? "Received" : "Paid";
-  if (field === "party_type" || field === "mode") return String(v).charAt(0).toUpperCase() + String(v).slice(1);
+  if (field === "party_type" || field === "mode" || field === "type" || field === "subtype") return String(v).charAt(0).toUpperCase() + String(v).slice(1);
   return String(v);
 }
 
 export function entityLink(e: AuditEntry): string | null {
   if (!e.exists) return null;
   switch (e.entity_type) {
-    case "sale": case "purchase": case "estimate": return `/app/invoices/${e.entity_id}`;
+    case "sale": case "purchase": case "estimate": case "credit_note": case "debit_note": return `/app/invoices/${e.entity_id}`;
     case "party": return `/app/parties/${e.entity_id}`;
     case "item": return "/app/items";
     case "payment": return "/app/payments";
     case "expense": return "/app/expenses";
     case "business": return "/app/settings";
+    case "account": return `/app/reports?tab=ledger&account=${e.entity_id}`;
+    case "journal": return "/app/accounts?tab=journal";
   }
 }
 

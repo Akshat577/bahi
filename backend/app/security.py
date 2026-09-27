@@ -4,13 +4,14 @@ import secrets
 from datetime import datetime, timedelta, timezone
 
 import jwt
-from fastapi import Depends, HTTPException, status
+from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from .config import SECRET_KEY, TOKEN_TTL_HOURS
 from .db import get_db
-from .models import Business, User
+from .models import Business, Membership, User
 
 _ITERATIONS = 390_000
 _bearer = HTTPBearer(auto_error=False)
@@ -52,10 +53,22 @@ def get_current_user(
     return user
 
 
-def get_business(user: User = Depends(get_current_user), db: Session = Depends(get_db)) -> Business:
-    business = db.query(Business).filter_by(owner_id=user.id).first()
-    if business is None:
+def get_business(
+    request: Request, user: User = Depends(get_current_user), db: Session = Depends(get_db)
+) -> Business:
+    """The business this request acts on: the X-Business-Id header, else the user's own (or first) business."""
+    stmt = select(Membership).where(Membership.user_id == user.id)
+    wanted = request.headers.get("X-Business-Id", "")
+    if wanted.isdigit():
+        membership = db.scalar(stmt.where(Membership.business_id == int(wanted)))
+        if membership is None:
+            raise HTTPException(status.HTTP_403_FORBIDDEN, "You don't have access to this business")
+    else:
+        membership = db.scalar(stmt.order_by(Membership.role != "owner", Membership.id))
+    if membership is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Business not found")
-    # Not a column: lets the audit log name the person making this request.
+    business = db.get(Business, membership.business_id)
+    # Not columns: who is acting (for the audit log) and in what role (for permissions).
     business.actor = user
+    business.role = membership.role
     return business

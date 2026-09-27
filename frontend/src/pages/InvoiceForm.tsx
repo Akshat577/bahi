@@ -1,15 +1,16 @@
 import { ArrowLeft, Plus, Trash2, UserPlus } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
+import MoneyAccountSelect from "../components/MoneyAccountSelect";
 import PartyModal from "../components/PartyModal";
 import { MODES } from "../components/PaymentModal";
 import { Button, Card, ErrorNote, Field, Input, PageHeader, Select, Spinner, Textarea } from "../components/ui";
 import { api } from "../lib/api";
 import { useAuth } from "../lib/auth";
-import { addDays, inr, isoDate, num } from "../lib/format";
+import { addDays, fmtDate, inr, isoDate, num } from "../lib/format";
 import { computeLine, computeTotals, GST_RATES } from "../lib/gst";
 import { STATES } from "../lib/states";
-import type { Invoice, InvoiceType, Item, Party, PaymentMode } from "../lib/types";
+import type { Invoice, InvoiceSummary, InvoiceType, Item, Party, PaymentMode } from "../lib/types";
 import { DOC } from "./InvoiceList";
 
 interface FormLine {
@@ -48,13 +49,19 @@ export default function InvoiceForm({ type: typeProp }: { type?: InvoiceType }) 
   const [lines, setLines] = useState<FormLine[]>([blankLine()]);
   const [received, setReceived] = useState("");
   const [mode, setMode] = useState<PaymentMode>("cash");
+  const [moneyAccount, setMoneyAccount] = useState("");
+  const [against, setAgainst] = useState<string>(params.get("against") ?? "");
+  const [partyDocs, setPartyDocs] = useState<InvoiceSummary[]>([]);
   const [addingParty, setAddingParty] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
   const type: InvoiceType = existing?.type ?? typeProp ?? "sale";
   const doc = DOC[type];
-  const priceKey = type === "purchase" ? "purchase_price" : "sale_price";
+  const isNote = type === "credit_note" || type === "debit_note";
+  // What a note returns against, and which price list applies.
+  const againstType = type === "debit_note" ? "purchase" : "sale";
+  const priceKey = type === "purchase" || type === "debit_note" ? "purchase_price" : "sale_price";
 
   useEffect(() => {
     Promise.all([
@@ -71,6 +78,7 @@ export default function InvoiceForm({ type: typeProp }: { type?: InvoiceType }) 
           setNumber(inv.number);
           setDate(inv.date);
           setDueDate(inv.due_date ?? "");
+          setAgainst(inv.against_invoice_id ? String(inv.against_invoice_id) : "");
           setPos(inv.place_of_supply ?? "");
           setNotes(inv.notes ?? "");
           setLines(inv.lines.map((l) => ({
@@ -82,12 +90,33 @@ export default function InvoiceForm({ type: typeProp }: { type?: InvoiceType }) 
           setPos(pre?.state ?? business?.state ?? "");
         }
       })
+      .then(() => {
+        const from = params.get("against");
+        if (!id && from) return copyFrom(from);
+      })
       .catch((e) => setError(e.message))
       .finally(() => setReady(true));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id]);
 
   const party = parties.find((p) => String(p.id) === partyId) ?? null;
+
+  // A note picks the invoice it returns against from that party's invoices.
+  useEffect(() => {
+    if (!isNote || !partyId) return setPartyDocs([]);
+    api<InvoiceSummary[]>("/invoices", { query: { type: againstType, party_id: partyId } }).then(setPartyDocs).catch(() => setPartyDocs([]));
+  }, [isNote, partyId, againstType]);
+
+  async function copyFrom(invoiceId: string) {
+    const src = await api<Invoice>(`/invoices/${invoiceId}`);
+    setPartyId(src.party_id ? String(src.party_id) : "");
+    setPos(src.place_of_supply ?? "");
+    setAgainst(String(src.id));
+    setLines(src.lines.map((l) => ({
+      key: nextKey++, item_id: l.item_id, name: l.name, hsn: l.hsn ?? "", unit: l.unit ?? "",
+      qty: String(l.qty), rate: String(l.rate), discount_pct: l.discount_pct ? String(l.discount_pct) : "", tax_rate: String(l.tax_rate),
+    })));
+  }
   const interstate = Boolean(business?.state && pos && business.state !== pos);
   const totals = useMemo(() => computeTotals(lines.filter((l) => l.name).map(toNums), interstate), [lines, interstate]);
   const itemsByName = useMemo(() => new Map(items.map((i) => [i.name.toLowerCase(), i])), [items]);
@@ -122,12 +151,13 @@ export default function InvoiceForm({ type: typeProp }: { type?: InvoiceType }) 
     const body = {
       number: number.trim() || null,
       date,
-      due_date: type === "estimate" ? null : dueDate || null,
+      due_date: doc.settles ? dueDate || null : null,
+      against_invoice_id: isNote && against ? Number(against) : null,
       party_id: partyId ? Number(partyId) : null,
       place_of_supply: pos || null,
       notes: notes || null,
       lines: filled.map((l) => ({ item_id: l.item_id, name: l.name.trim(), hsn: l.hsn || null, unit: l.unit || null, ...toNums(l) })),
-      ...(existing ? {} : { type, amount_received: Number(received) || 0, payment_mode: mode }),
+      ...(existing ? {} : { type, amount_received: Number(received) || 0, payment_mode: mode, payment_account_id: moneyAccount ? Number(moneyAccount) : null }),
     };
     try {
       const saved = existing
@@ -143,8 +173,8 @@ export default function InvoiceForm({ type: typeProp }: { type?: InvoiceType }) 
 
   if (!ready) return <Spinner />;
 
-  const nextNo = type === "sale" ? business?.next_sale_no : type === "estimate" ? business?.next_estimate_no : business?.next_purchase_no;
-  const prefix = type === "sale" ? business?.sale_prefix : type === "estimate" ? business?.estimate_prefix : business?.purchase_prefix;
+  const nextNo = business?.[`next_${type}_no` as const];
+  const prefix = business?.[`${type}_prefix` as const];
 
   return (
     <>
@@ -155,9 +185,9 @@ export default function InvoiceForm({ type: typeProp }: { type?: InvoiceType }) 
 
       <Card className="p-5">
         <div className="grid gap-4 md:grid-cols-4">
-          <Field label={type === "purchase" ? "Supplier" : "Customer"} className="md:col-span-2">
+          <Field label={type === "purchase" || type === "debit_note" ? "Supplier" : "Customer"} className="md:col-span-2">
             <div className="flex gap-2">
-              <Select value={partyId} onChange={(e) => pickParty(e.target.value)}>
+              <Select value={partyId} onChange={(e) => { pickParty(e.target.value); setAgainst(""); }}>
                 <option value="">{type === "sale" ? "Cash sale (no party)" : "Select party"}</option>
                 {parties.map((p) => <option key={p.id} value={p.id}>{p.name}{p.phone ? ` · ${p.phone}` : ""}</option>)}
               </Select>
@@ -181,9 +211,20 @@ export default function InvoiceForm({ type: typeProp }: { type?: InvoiceType }) 
               {STATES.map((s) => <option key={s} value={s}>{s}</option>)}
             </Select>
           </Field>
-          {type !== "estimate" && (
+          {doc.settles && (
             <Field label="Due date">
               <Input type="date" value={dueDate} onChange={(e) => setDueDate(e.target.value)} />
+            </Field>
+          )}
+          {isNote && (
+            <Field label={`Against ${againstType === "sale" ? "sale invoice" : "purchase bill"}`} hint="Optional. Links the return to the original and reduces its balance" className="md:col-span-2">
+              <div className="flex gap-2">
+                <Select value={against} onChange={(e) => setAgainst(e.target.value)} disabled={!partyId}>
+                  <option value="">{partyId ? "Not linked" : "Pick the party first"}</option>
+                  {partyDocs.map((d) => <option key={d.id} value={d.id}>{d.number} · {fmtDate(d.date)} · {inr(d.total)}</option>)}
+                </Select>
+                <Button variant="secondary" disabled={!against} onClick={() => copyFrom(against)} title="Replace the lines below with this invoice's items">Copy items</Button>
+              </div>
             </Field>
           )}
         </div>
@@ -256,7 +297,7 @@ export default function InvoiceForm({ type: typeProp }: { type?: InvoiceType }) 
           <Field label="Notes (printed on the invoice)">
             <Textarea value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Thank you for your business!" />
           </Field>
-          {!existing && type !== "estimate" && (
+          {!existing && doc.settles && (
             <div className="grid gap-4 sm:grid-cols-2">
               <Field label={type === "sale" ? "Amount received now (₹)" : "Amount paid now (₹)"} hint={type === "sale" && !partyId ? "Cash sales are marked fully paid" : undefined}>
                 <div className="flex gap-2">
@@ -268,6 +309,9 @@ export default function InvoiceForm({ type: typeProp }: { type?: InvoiceType }) 
                 <Select value={mode} onChange={(e) => setMode(e.target.value as PaymentMode)}>
                   {MODES.map((m) => <option key={m.value} value={m.value}>{m.label}</option>)}
                 </Select>
+              </Field>
+              <Field label={type === "sale" ? "Received in" : "Paid from"} className="sm:col-span-2">
+                <MoneyAccountSelect value={moneyAccount} onChange={setMoneyAccount} mode={mode} />
               </Field>
             </div>
           )}

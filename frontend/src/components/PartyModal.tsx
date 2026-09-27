@@ -4,7 +4,7 @@ import { stateFromGstin, STATES } from "../lib/states";
 import type { Party } from "../lib/types";
 import { Button, ErrorNote, Field, Input, Modal, Select, Textarea } from "./ui";
 
-type Form = Omit<Party, "id" | "balance" | "created_at" | "opening_balance"> & { opening: string; direction: "receive" | "pay" };
+type Form = Omit<Party, "id" | "balance" | "created_at" | "opening_balance" | "last_reminded_at"> & { opening: string; direction: "receive" | "pay" };
 
 const blank = (type: Party["party_type"]): Form => ({
   name: "", party_type: type, phone: "", email: "", gstin: "", address: "", state: "", opening: "", direction: type === "supplier" ? "pay" : "receive",

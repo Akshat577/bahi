@@ -4,7 +4,7 @@ from datetime import date
 
 from sqlalchemy.orm import Session, object_session
 
-from ..models import AuditLog, Business, Expense, Invoice, Item, Party, Payment
+from ..models import Account, AuditLog, Business, Expense, Invoice, Item, JournalEntry, Membership, Party, Payment
 
 
 def _v(value):
@@ -41,6 +41,8 @@ def snapshot(obj) -> dict:
             "lines": [_line(line) for line in obj.lines],
             **_fields(obj, ["total", "amount_paid"]),
         }
+        if obj.is_note:
+            snap["against"] = obj.against.number if obj.against else None
         if obj.type == "estimate":
             sale = object_session(obj).get(Invoice, obj.converted_to_id) if obj.converted_to_id else None
             snap["converted_to"] = sale.number if sale else None
@@ -51,25 +53,46 @@ def snapshot(obj) -> dict:
             "direction": obj.direction,
             "party": obj.party.name if obj.party else "Cash",
             "invoice": obj.invoice.number if obj.invoice else None,
-            **_fields(obj, ["date", "amount", "mode", "reference", "notes"]),
+            **_fields(obj, ["date", "amount", "mode"]),
+            "account": obj.account.name if obj.account else None,
+            **_fields(obj, ["reference", "notes"]),
         }
     if isinstance(obj, Expense):
-        return _fields(obj, ["category", "date", "amount", "mode", "notes"])
+        return {**_fields(obj, ["category", "date", "amount", "mode"]),
+                "account": obj.account.name if obj.account else None, **_fields(obj, ["notes"])}
+    if isinstance(obj, Account):
+        return _fields(obj, ["name", "type", "subtype", "opening_balance", "details"])
+    if isinstance(obj, JournalEntry):
+        return {
+            **_fields(obj, ["number", "date", "narration"]),
+            "lines": [
+                f"{'Dr' if l.debit else 'Cr'} {l.account.name}{f' ({l.party.name})' if l.party else ''} ₹{(l.debit or l.credit):,.2f}"
+                for l in obj.lines
+            ],
+            "total": _v(obj.total),
+        }
     if isinstance(obj, Business):
         return _fields(obj, ["name", "gstin", "phone", "email", "address", "state", "sale_prefix", "estimate_prefix",
-                             "purchase_prefix", "bank_details", "terms"])
+                             "purchase_prefix", "bank_details", "terms", "lock_date"])
+    if isinstance(obj, Membership):
+        return {"name": obj.user.name, "email": obj.user.email, "role": obj.role}
     raise TypeError(f"No audit snapshot for {type(obj).__name__}")
 
 
 def entity_type(obj) -> str:
     if isinstance(obj, Invoice):
         return obj.type  # sale | purchase | estimate
-    return {Party: "party", Item: "item", Payment: "payment", Expense: "expense", Business: "business"}[type(obj)]
+    return {Party: "party", Item: "item", Payment: "payment", Expense: "expense", Business: "business",
+            Account: "account", JournalEntry: "journal", Membership: "member"}[type(obj)]
 
 
 def label(obj) -> str:
-    if isinstance(obj, (Party, Item, Business)):
+    if isinstance(obj, (Party, Item, Business, Account)):
         return obj.name
+    if isinstance(obj, Membership):
+        return f"{obj.user.name} ({obj.user.email})"
+    if isinstance(obj, JournalEntry):
+        return f"{obj.number}" + (f" · {obj.narration}" if obj.narration else "")
     if isinstance(obj, Invoice):
         return obj.number
     if isinstance(obj, Payment):

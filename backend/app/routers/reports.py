@@ -6,14 +6,18 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session, selectinload
 
 from ..db import get_db
-from ..models import Business, Expense, Invoice, Item, Party, Payment
+from ..models import Account, Business, Expense, Invoice, Item, Party, Payment
 from ..schemas import InvoiceSummary
 from ..security import get_business
+from ..services.permissions import guard
 from ..services.gst import r2, split_tax
 from ..services.ledger import party_balances
-from .common import in_range
+from ..services.accounting import Books
+from .common import in_range, owned
 
-router = APIRouter(prefix="/reports", tags=["reports"])
+router = APIRouter(prefix="/reports", dependencies=[guard("reports")], tags=["reports"])
+# The dashboard is everyone's home page, so it isn't behind the reports permission.
+public = APIRouter(prefix="/reports", tags=["reports"])
 
 
 def _sum(db: Session, column, *where) -> float:
@@ -29,7 +33,7 @@ def _month_starts(today: date, count: int) -> list[date]:
     return out[::-1]
 
 
-@router.get("/dashboard")
+@public.get("/dashboard")
 def dashboard(business: Business = Depends(get_business), db: Session = Depends(get_db)):
     today = date.today()
     month_start = today.replace(day=1)
@@ -66,7 +70,7 @@ def dashboard(business: Business = Depends(get_business), db: Session = Depends(
     ).all()
     recent = db.scalars(
         select(Invoice)
-        .options(selectinload(Invoice.party))
+        .options(selectinload(Invoice.party), selectinload(Invoice.adjustments), selectinload(Invoice.against))
         .where(Invoice.business_id == bid)
         .order_by(Invoice.date.desc(), Invoice.id.desc())
         .limit(8)
@@ -91,15 +95,17 @@ def dashboard(business: Business = Depends(get_business), db: Session = Depends(
 
 
 def _tax_by_rate(invoices: list[Invoice]) -> tuple[list[dict], dict]:
+    """Tax by rate. Credit/debit notes count negative, since they reverse the original supply."""
     buckets: dict[float, dict] = defaultdict(lambda: {"taxable": 0.0, "cgst": 0.0, "sgst": 0.0, "igst": 0.0})
     for inv in invoices:
+        sign = -1 if inv.is_note else 1
         for line in inv.lines:
             cgst, sgst, igst = split_tax(line.tax_amount, inv.is_interstate)
             b = buckets[line.tax_rate]
-            b["taxable"] += line.taxable
-            b["cgst"] += cgst
-            b["sgst"] += sgst
-            b["igst"] += igst
+            b["taxable"] += sign * line.taxable
+            b["cgst"] += sign * cgst
+            b["sgst"] += sign * sgst
+            b["igst"] += sign * igst
     rows = []
     for rate in sorted(buckets):
         b = {k: r2(v) for k, v in buckets[rate].items()}
@@ -115,17 +121,18 @@ def gst_summary(
     business: Business = Depends(get_business),
     db: Session = Depends(get_db),
 ):
-    def load(kind: str) -> list[Invoice]:
+    def load(*kinds: str) -> list[Invoice]:
         return db.scalars(
             select(Invoice)
             .options(selectinload(Invoice.lines), selectinload(Invoice.party))
-            .where(Invoice.business_id == business.id, Invoice.type == kind, *in_range(Invoice.date, date_from, date_to))
+            .where(Invoice.business_id == business.id, Invoice.type.in_(kinds), *in_range(Invoice.date, date_from, date_to))
         ).all()
 
-    sales, purchases = load("sale"), load("purchase")
+    sales, purchases = load("sale", "credit_note"), load("purchase", "debit_note")
     outward, outward_total = _tax_by_rate(sales)
     inward, inward_total = _tax_by_rate(purchases)
-    b2b = [i for i in sales if i.party and i.party.gstin]
+    b2b = [i for i in sales if i.type == "sale" and i.party and i.party.gstin]
+    sales = [i for i in sales if i.type == "sale"]
     return {
         "outward": outward,
         "outward_total": outward_total,
@@ -144,31 +151,50 @@ def profit_and_loss(
     business: Business = Depends(get_business),
     db: Session = Depends(get_db),
 ):
-    bid = business.id
+    return Books(db, business).profit_and_loss(date_from, date_to)
 
-    def taxable(kind: str) -> float:
-        return _sum(
-            db, Invoice.subtotal, Invoice.business_id == bid, Invoice.type == kind,
-            *in_range(Invoice.date, date_from, date_to),
-        )
 
-    sales, purchases = taxable("sale"), taxable("purchase")
-    by_category = db.execute(
-        select(Expense.category, func.sum(Expense.amount))
-        .where(Expense.business_id == bid, *in_range(Expense.date, date_from, date_to))
-        .group_by(Expense.category)
-        .order_by(func.sum(Expense.amount).desc())
-    ).all()
-    expenses = [{"category": c, "amount": r2(a)} for c, a in by_category]
-    expense_total = r2(sum(e["amount"] for e in expenses))
-    return {
-        "sales": sales,
-        "purchases": purchases,
-        "gross_profit": r2(sales - purchases),
-        "expenses": expenses,
-        "expense_total": expense_total,
-        "net_profit": r2(sales - purchases - expense_total),
-    }
+@router.get("/balance-sheet")
+def balance_sheet(as_of: date | None = None, business: Business = Depends(get_business), db: Session = Depends(get_db)):
+    return Books(db, business).balance_sheet(as_of or date.today())
+
+
+@router.get("/trial-balance")
+def trial_balance(as_of: date | None = None, business: Business = Depends(get_business), db: Session = Depends(get_db)):
+    return Books(db, business).trial_balance(as_of or date.today())
+
+
+@router.get("/cash-bank")
+def cash_and_bank(
+    date_from: date | None = None,
+    date_to: date | None = None,
+    business: Business = Depends(get_business),
+    db: Session = Depends(get_db),
+):
+    return Books(db, business).cash_and_bank(date_from, date_to)
+
+
+@router.get("/day-book")
+def day_book(
+    date_from: date | None = None,
+    date_to: date | None = None,
+    kind: str | None = None,
+    business: Business = Depends(get_business),
+    db: Session = Depends(get_db),
+):
+    return Books(db, business).day_book(date_from, date_to, kind)
+
+
+@router.get("/ledger/{account_id}")
+def ledger(
+    account_id: int,
+    date_from: date | None = None,
+    date_to: date | None = None,
+    business: Business = Depends(get_business),
+    db: Session = Depends(get_db),
+):
+    owned(db, Account, account_id, business, "Account")
+    return Books(db, business).ledger(account_id, date_from, date_to)
 
 
 @router.get("/stock")
@@ -188,3 +214,69 @@ def stock_summary(business: Business = Depends(get_business), db: Session = Depe
         for i in items
     ]
     return {"items": rows, "total_value": r2(sum(r["value"] for r in rows))}
+
+
+AGING_BUCKETS = [("current", "Not due"), ("d1_30", "1–30 days"), ("d31_60", "31–60 days"),
+                 ("d61_90", "61–90 days"), ("d90", "90+ days")]
+
+
+def _bucket(days_overdue: int) -> str:
+    if days_overdue <= 0:
+        return "current"
+    if days_overdue <= 30:
+        return "d1_30"
+    if days_overdue <= 60:
+        return "d31_60"
+    return "d61_90" if days_overdue <= 90 else "d90"
+
+
+@router.get("/aging")
+def aging(kind: str = "receivable", business: Business = Depends(get_business), db: Session = Depends(get_db)):
+    """Open balances by how long they're overdue, per party.
+
+    Buckets come from each unpaid invoice's due date (or invoice date). Whatever doesn't sit on an invoice,
+    such as opening balances and payments not linked to an invoice, goes under "unallocated", so each
+    party's row still adds up to its balance.
+    """
+    receivable = kind != "payable"
+    doc_type, sign = ("sale", 1) if receivable else ("purchase", -1)
+    today = date.today()
+    movement = party_balances(db, business.id)
+    open_docs = db.scalars(
+        select(Invoice)
+        .options(selectinload(Invoice.adjustments))
+        .where(Invoice.business_id == business.id, Invoice.type == doc_type, Invoice.party_id.is_not(None))
+        .order_by(Invoice.date)
+    ).all()
+    by_party: dict[int, list[Invoice]] = defaultdict(list)
+    for inv in open_docs:
+        if inv.balance_due > 0.005:
+            by_party[inv.party_id].append(inv)
+
+    rows, totals = [], {k: 0.0 for k, _ in AGING_BUCKETS} | {"unallocated": 0.0, "total": 0.0}
+    for party in db.scalars(select(Party).where(Party.business_id == business.id)):
+        balance = sign * (party.opening_balance + movement.get(party.id, 0))
+        if balance <= 0.005:
+            continue
+        buckets = {k: 0.0 for k, _ in AGING_BUCKETS}
+        invoices, oldest = [], 0
+        for inv in by_party.get(party.id, []):
+            days = (today - (inv.due_date or inv.date)).days
+            buckets[_bucket(days)] += inv.balance_due
+            oldest = max(oldest, days)
+            invoices.append({"id": inv.id, "number": inv.number, "date": inv.date, "due_date": inv.due_date,
+                             "balance_due": inv.balance_due, "days_overdue": max(days, 0)})
+        buckets = {k: r2(v) for k, v in buckets.items()}
+        unallocated = r2(balance - sum(buckets.values()))
+        rows.append({
+            "party_id": party.id, "name": party.name, "phone": party.phone,
+            "last_reminded_at": party.last_reminded_at.isoformat() + "Z" if party.last_reminded_at else None,
+            "total": r2(balance), "unallocated": unallocated, "oldest_days": max(oldest, 0),
+            "overdue": r2(sum(v for k, v in buckets.items() if k != "current")),
+            **buckets, "invoices": invoices,
+        })
+        for k in totals:
+            totals[k] += rows[-1]["total"] if k == "total" else rows[-1][k]
+    rows.sort(key=lambda r: (-r["overdue"], -r["total"]))
+    return {"kind": "receivable" if receivable else "payable", "buckets": [{"key": k, "label": l} for k, l in AGING_BUCKETS],
+            "rows": rows, "totals": {k: r2(v) for k, v in totals.items()}}

@@ -136,6 +136,7 @@ const badgeStyles: Record<string, string> = {
   overdue: "bg-red-50 text-red-700 ring-red-600/20",
   open: "bg-brand-50 text-brand-700 ring-brand-600/20",
   converted: "bg-violet-50 text-violet-700 ring-violet-600/20",
+  issued: "bg-violet-50 text-violet-700 ring-violet-600/20",
   in: "bg-emerald-50 text-emerald-700 ring-emerald-600/20",
   out: "bg-orange-50 text-orange-700 ring-orange-600/20",
   create: "bg-emerald-50 text-emerald-700 ring-emerald-600/20",

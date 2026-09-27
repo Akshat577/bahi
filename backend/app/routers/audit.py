@@ -6,14 +6,15 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from ..db import get_db
-from ..models import AuditLog, Business, Expense, Invoice, Item, Party, Payment
+from ..models import Account, AuditLog, Business, Expense, Invoice, Item, JournalEntry, Party, Payment
 from ..schemas import AuditOut, AuditPage
 from ..security import get_business
+from ..services.permissions import ensure_open, ensure_opening_editable, guard
 
-router = APIRouter(prefix="/audit", tags=["audit"])
+router = APIRouter(prefix="/audit", dependencies=[guard("audit")], tags=["audit"])
 
 _MODELS = {"party": Party, "item": Item, "payment": Payment, "expense": Expense,
-           "sale": Invoice, "purchase": Invoice, "estimate": Invoice}
+           "sale": Invoice, "purchase": Invoice, "estimate": Invoice, "credit_note": Invoice, "debit_note": Invoice, "account": Account, "journal": JournalEntry}
 
 
 def _utc_naive(dt: datetime) -> datetime:

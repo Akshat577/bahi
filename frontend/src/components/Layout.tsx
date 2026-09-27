@@ -1,30 +1,53 @@
 import {
-  BarChart3, FileText, History, LayoutDashboard, LogOut, Menu, Package, Plus, Receipt, Settings, ShoppingCart, Users, Wallet, X, ClipboardList,
+  BarChart3, Building2, FileCheck2, FileText, History, Landmark, LayoutDashboard, LogOut, Menu, Package, Plus, Receipt, Settings, ShoppingCart, Undo2, UserCog, Users, Lock, Wallet, X, ClipboardList,
 } from "lucide-react";
 import { useState } from "react";
-import { Link, NavLink, Outlet, useLocation } from "react-router-dom";
+import { Link, NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { useAuth } from "../lib/auth";
+import { fmtDate } from "../lib/format";
+import type { Area } from "../lib/types";
 import Logo from "./Logo";
 import { cx } from "./ui";
 
-const NAV = [
-  { to: "/app", label: "Dashboard", icon: LayoutDashboard, end: true },
-  { to: "/app/parties", label: "Parties", icon: Users },
-  { to: "/app/items", label: "Items", icon: Package },
-  { to: "/app/sales", label: "Sale Invoices", icon: FileText },
-  { to: "/app/estimates", label: "Estimates", icon: ClipboardList },
-  { to: "/app/purchases", label: "Purchase Bills", icon: ShoppingCart },
-  { to: "/app/payments", label: "Payments", icon: Wallet },
-  { to: "/app/expenses", label: "Expenses", icon: Receipt },
-  { to: "/app/reports", label: "Reports", icon: BarChart3 },
-  { to: "/app/audit", label: "Audit Log", icon: History },
-  { to: "/app/settings", label: "Settings", icon: Settings },
+type NavItem = { to: string; label: string; icon: typeof FileText; end?: boolean; area?: Area };
+
+// Grouped like a ledger book: day-to-day billing first, then the books, then admin.
+const NAV: { heading?: string; items: NavItem[] }[] = [
+  { items: [
+    { to: "/app", label: "Dashboard", icon: LayoutDashboard, end: true },
+    { to: "/app/parties", label: "Parties", icon: Users, area: "masters" },
+    { to: "/app/items", label: "Items", icon: Package, area: "masters" },
+  ] },
+  { heading: "Sales", items: [
+    { to: "/app/sales", label: "Sale Invoices", icon: FileText, area: "sales" },
+    { to: "/app/credit-notes", label: "Credit Notes", icon: Undo2, area: "sales" },
+    { to: "/app/estimates", label: "Estimates", icon: ClipboardList, area: "sales" },
+  ] },
+  { heading: "Purchases", items: [
+    { to: "/app/purchases", label: "Purchase Bills", icon: ShoppingCart, area: "purchases" },
+    { to: "/app/debit-notes", label: "Debit Notes", icon: Undo2, area: "purchases" },
+    { to: "/app/expenses", label: "Expenses", icon: Receipt, area: "expenses" },
+  ] },
+  { heading: "Money & books", items: [
+    { to: "/app/payments", label: "Payments", icon: Wallet, area: "payments" },
+    { to: "/app/banking", label: "Banking", icon: Building2, area: "banking" },
+    { to: "/app/accounts", label: "Accounts", icon: Landmark, area: "accounting" },
+    { to: "/app/gst", label: "GST Returns", icon: FileCheck2, area: "gst" },
+    { to: "/app/reports", label: "Reports", icon: BarChart3, area: "reports" },
+  ] },
+  { heading: "Admin", items: [
+    { to: "/app/team", label: "Team", icon: UserCog, area: "team" },
+    { to: "/app/audit", label: "Audit Log", icon: History, area: "audit" },
+    { to: "/app/settings", label: "Settings", icon: Settings, area: "settings" },
+  ] },
 ];
 
 export default function Layout() {
-  const { user, business, logout } = useAuth();
+  const { user, business, me, can, logout, switchBusiness } = useAuth();
   const [open, setOpen] = useState(false);
   const { pathname } = useLocation();
+  const navigate = useNavigate();
+  const nav = NAV.map((g) => ({ ...g, items: g.items.filter((i) => !i.area || can(i.area)) })).filter((g) => g.items.length);
 
   const sidebar = (
     <nav className="flex h-full flex-col bg-slate-900 text-slate-300">
@@ -35,26 +58,45 @@ export default function Layout() {
         </button>
       </div>
       <div className="mx-3 mb-3 rounded-lg bg-slate-800/70 px-3 py-2.5">
-        <p className="truncate text-sm font-medium text-white">{business?.name}</p>
-        <p className="truncate text-xs text-slate-400">{business?.gstin ? `GSTIN ${business.gstin}` : "GSTIN not set"}</p>
+        {me && me.businesses.length > 1 ? (
+          <select
+            aria-label="Switch business"
+            className="-ml-1 w-full truncate rounded bg-transparent text-sm font-medium text-white focus:outline-none focus:ring-1 focus:ring-slate-500"
+            value={business?.id}
+            onChange={async (e) => { await switchBusiness(Number(e.target.value)); setOpen(false); navigate("/app"); }}
+          >
+            {me.businesses.map((b) => <option key={b.id} value={b.id} className="text-slate-900">{b.name}</option>)}
+          </select>
+        ) : (
+          <p className="truncate text-sm font-medium text-white">{business?.name}</p>
+        )}
+        <p className="truncate text-xs text-slate-400">{me?.role_label}{business?.gstin ? ` · ${business.gstin}` : ""}</p>
+        {business?.lock_date && (
+          <p className="mt-1 flex items-center gap-1 text-[11px] text-amber-300"><Lock className="size-3" /> Locked up to {fmtDate(business.lock_date)}</p>
+        )}
       </div>
       <div className="flex-1 space-y-0.5 overflow-y-auto px-3">
-        {NAV.map(({ to, label, icon: Icon, end }) => (
-          <NavLink
-            key={to}
-            to={to}
-            end={end}
-            onClick={() => setOpen(false)}
-            className={({ isActive }) =>
-              cx(
-                "flex items-center gap-3 rounded-lg px-3 py-2 text-sm transition-colors",
-                isActive ? "bg-brand-700 text-white" : "hover:bg-slate-800 hover:text-white",
-              )
-            }
-          >
-            <Icon className="size-4.5" />
-            {label}
-          </NavLink>
+        {nav.map((group, gi) => (
+          <div key={gi} className={gi ? "pt-3" : ""}>
+            {group.heading && <p className="px-3 pb-1 text-[11px] font-semibold uppercase tracking-wider text-slate-500">{group.heading}</p>}
+            {group.items.map(({ to, label, icon: Icon, end }) => (
+              <NavLink
+                key={to}
+                to={to}
+                end={end}
+                onClick={() => setOpen(false)}
+                className={({ isActive }) =>
+                  cx(
+                    "flex items-center gap-3 rounded-lg px-3 py-1.5 text-sm transition-colors",
+                    isActive ? "bg-brand-700 text-white" : "hover:bg-slate-800 hover:text-white",
+                  )
+                }
+              >
+                <Icon className="size-4" />
+                {label}
+              </NavLink>
+            ))}
+          </div>
         ))}
       </div>
       <div className="border-t border-slate-800 p-3">
@@ -89,17 +131,18 @@ export default function Layout() {
         <div className="flex-1" />
         {!isForm && (
           <>
-            <Link to="/app/purchases/new" className="hidden sm:inline-flex items-center gap-1.5 rounded-full border border-slate-300 px-3.5 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-50">
+            {can("purchases", "write") && <Link to="/app/purchases/new" className="hidden sm:inline-flex items-center gap-1.5 rounded-full border border-slate-300 px-3.5 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-50">
               <Plus className="size-4" /> Add Purchase
-            </Link>
-            <Link to="/app/sales/new" className="inline-flex items-center gap-1.5 rounded-full bg-brand-700 px-3.5 py-1.5 text-sm font-medium text-white hover:bg-brand-800">
+            </Link>}
+            {can("sales", "write") && <Link to="/app/sales/new" className="inline-flex items-center gap-1.5 rounded-full bg-brand-700 px-3.5 py-1.5 text-sm font-medium text-white hover:bg-brand-800">
               <Plus className="size-4" /> Add Sale
-            </Link>
+            </Link>}
           </>
         )}
       </header>
       <main className="mx-auto max-w-7xl px-4 py-6 lg:px-8">
-        <Outlet />
+        {/* Re-mount pages when the business changes so nothing shows the previous business's data. */}
+        <Outlet key={business?.id} />
       </main>
     </div>
   );

@@ -3,7 +3,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_serializer
 
-InvoiceType = Literal["sale", "purchase", "estimate"]
+InvoiceType = Literal["sale", "purchase", "estimate", "credit_note", "debit_note"]
 PartyType = Literal["customer", "supplier"]
 PaymentMode = Literal["cash", "upi", "bank", "cheque", "card"]
 
@@ -50,6 +50,8 @@ class BusinessIn(BaseModel):
     sale_prefix: str = "INV-"
     estimate_prefix: str = "EST-"
     purchase_prefix: str = "PUR-"
+    credit_note_prefix: str = "CN-"
+    debit_note_prefix: str = "DN-"
     bank_details: str | None = None
     terms: str | None = None
 
@@ -59,11 +61,25 @@ class BusinessOut(BusinessIn, ORM):
     next_sale_no: int
     next_estimate_no: int
     next_purchase_no: int
+    next_credit_note_no: int
+    next_debit_note_no: int
+    lock_date: date | None = None
+
+
+class BusinessRef(BaseModel):
+    id: int
+    name: str
+    role: str
 
 
 class MeOut(BaseModel):
     user: UserOut
     business: BusinessOut
+    role: str
+    role_label: str
+    permissions: dict[str, str]  # area → read | write | full
+    can_lock: bool
+    businesses: list[BusinessRef]  # every business this user can switch to
 
 
 # --- parties ---
@@ -82,6 +98,11 @@ class PartyIn(BaseModel):
 class PartyOut(PartyIn, ORM):
     id: int
     created_at: datetime
+    last_reminded_at: datetime | None = None
+
+    @field_serializer("last_reminded_at")
+    def _utc(self, value: datetime | None) -> str | None:
+        return value.replace(tzinfo=None).isoformat() + "Z" if value else None
     balance: float = 0
 
 
@@ -155,6 +176,7 @@ class InvoiceUpdate(BaseModel):
     party_id: int | None = None
     place_of_supply: str | None = None
     notes: str | None = None
+    against_invoice_id: int | None = None  # credit/debit notes only
     lines: list[LineIn] = Field(min_length=1)
 
 
@@ -162,6 +184,7 @@ class InvoiceIn(InvoiceUpdate):
     type: InvoiceType
     amount_received: float = Field(default=0, ge=0)
     payment_mode: PaymentMode = "cash"
+    payment_account_id: int | None = None  # cash/bank account for amount_received; defaults by mode
 
 
 class InvoiceSummary(ORM):
@@ -177,6 +200,9 @@ class InvoiceSummary(ORM):
     balance_due: float
     status: str
     converted_to_id: int | None
+    against_invoice_id: int | None = None
+    against_number: str | None = None
+    credited: float = 0
 
 
 class InvoiceOut(InvoiceSummary):
@@ -193,6 +219,15 @@ class InvoiceOut(InvoiceSummary):
     created_at: datetime
     lines: list[LineOut]
     payments: list["PaymentOut"]
+    adjustments: list["NoteRef"] = []
+
+
+class NoteRef(ORM):
+    id: int
+    type: str
+    number: str
+    date: date
+    total: float
 
 
 # --- payments ---
@@ -204,6 +239,7 @@ class PaymentIn(BaseModel):
     date: date
     amount: float = Field(gt=0)
     mode: PaymentMode = "cash"
+    account_id: int | None = None  # cash/bank account; defaults by mode
     reference: str | None = None
     notes: str | None = None
 
@@ -218,6 +254,8 @@ class PaymentOut(ORM):
     date: date
     amount: float
     mode: str
+    account_id: int | None
+    account_name: str | None
     reference: str | None
     notes: str | None
 
@@ -232,11 +270,13 @@ class ExpenseIn(BaseModel):
     date: date
     amount: float = Field(gt=0)
     mode: PaymentMode = "cash"
+    account_id: int | None = None  # paid from; defaults by mode
     notes: str | None = None
 
 
 class ExpenseOut(ExpenseIn, ORM):
     id: int
+    account_name: str | None
 
 
 # --- audit ---
@@ -261,3 +301,60 @@ class AuditOut(ORM):
 class AuditPage(BaseModel):
     items: list[AuditOut]
     total: int
+
+
+# --- accounting ---
+
+AccountType = Literal["asset", "liability", "equity", "income", "expense"]
+
+
+class AccountIn(BaseModel):
+    name: str = Field(min_length=1, max_length=120)
+    type: AccountType
+    subtype: Literal["cash", "bank"] | None = None  # only for asset accounts
+    opening_balance: float = 0  # debit-positive
+    details: str | None = None
+
+
+class AccountOut(ORM):
+    id: int
+    name: str
+    type: str
+    subtype: str | None
+    system_key: str | None
+    is_system: bool
+    opening_balance: float
+    details: str | None
+    balance: float = 0  # debit-positive, today
+
+
+class JournalLineIn(BaseModel):
+    account_id: int
+    party_id: int | None = None
+    debit: float = Field(default=0, ge=0)
+    credit: float = Field(default=0, ge=0)
+
+
+class JournalIn(BaseModel):
+    date: date
+    narration: str | None = None
+    lines: list[JournalLineIn] = Field(min_length=2)
+
+
+class JournalLineOut(ORM):
+    id: int
+    account_id: int
+    account_name: str
+    party_id: int | None
+    party_name: str | None
+    debit: float
+    credit: float
+
+
+class JournalOut(ORM):
+    id: int
+    number: str
+    date: date
+    narration: str | None
+    total: float
+    lines: list[JournalLineOut]

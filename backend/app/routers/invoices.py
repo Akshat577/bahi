@@ -8,19 +8,29 @@ from ..db import get_db
 from ..models import Business, Invoice, InvoiceLine, Item, Party, Payment
 from ..schemas import InvoiceIn, InvoiceOut, InvoiceSummary, InvoiceUpdate
 from ..security import get_business
+from ..services.permissions import FULL, READ, WRITE, ensure_open, level, require
+from ..services.accounting import cash_bank_account
 from ..services.audit import record, snapshot
 from ..services.gst import compute_invoice, r2
 from .common import in_range, owned
 
 router = APIRouter(prefix="/invoices", tags=["invoices"])
 
-# How each document type moves stock. Estimates are only quotes, so they don't.
-STOCK_DIRECTION = {"sale": -1, "purchase": 1, "estimate": 0}
+# How each document type moves stock. Estimates are only quotes, so they don't. Returns reverse the original.
+STOCK_DIRECTION = {"sale": -1, "purchase": 1, "estimate": 0, "credit_note": 1, "debit_note": -1}
 _COUNTERS = {
     "sale": ("sale_prefix", "next_sale_no"),
     "estimate": ("estimate_prefix", "next_estimate_no"),
     "purchase": ("purchase_prefix", "next_purchase_no"),
+    "credit_note": ("credit_note_prefix", "next_credit_note_no"),
+    "debit_note": ("debit_note_prefix", "next_debit_note_no"),
 }
+# A credit note returns a sale; a debit note returns a purchase.
+NOTE_AGAINST = {"credit_note": "sale", "debit_note": "purchase"}
+
+
+def _area(kind: str) -> str:
+    return "purchases" if kind in ("purchase", "debit_note") else "sales"
 
 
 def _number_taken(db: Session, business: Business, kind: str, number: str, exclude_id: int | None = None) -> bool:
@@ -57,6 +67,17 @@ def _apply_stock(db: Session, inv: Invoice, sign: int) -> None:
 
 def _fill(db: Session, business: Business, inv: Invoice, data: InvoiceUpdate) -> None:
     party = owned(db, Party, data.party_id, business, "Party")
+    against = None
+    if inv.type in NOTE_AGAINST:
+        if party is None:
+            raise HTTPException(400, "Pick the party this note is for")
+        against = owned(db, Invoice, data.against_invoice_id, business, "Invoice")
+        if against is not None:
+            if against.type != NOTE_AGAINST[inv.type]:
+                raise HTTPException(400, f"A {inv.type.replace('_', ' ')} must be against a {NOTE_AGAINST[inv.type]}")
+            if against.party_id != party.id:
+                raise HTTPException(400, f"{against.number} belongs to a different party")
+    inv.against = against
     for line in data.lines:
         owned(db, Item, line.item_id, business, "Item")
 
@@ -97,10 +118,14 @@ def list_invoices(
 ):
     stmt = (
         select(Invoice)
-        .options(selectinload(Invoice.party))
+        .options(selectinload(Invoice.party), selectinload(Invoice.adjustments), selectinload(Invoice.against))
         .where(Invoice.business_id == business.id, *in_range(Invoice.date, date_from, date_to))
         .order_by(Invoice.date.desc(), Invoice.id.desc())
     )
+    readable = [k for k in _COUNTERS if level(business, _area(k)) >= READ]
+    if not readable or (type and type not in readable):
+        require(business, _area(type or "sale"), READ)
+    stmt = stmt.where(Invoice.type.in_(readable))
     if type:
         stmt = stmt.where(Invoice.type == type)
     if party_id:
@@ -115,6 +140,8 @@ def list_invoices(
 
 @router.post("", response_model=InvoiceOut, status_code=201)
 def create(data: InvoiceIn, business: Business = Depends(get_business), db: Session = Depends(get_db)):
+    require(business, _area(data.type), WRITE)
+    ensure_open(business, data.date)
     if data.number:
         if _number_taken(db, business, data.type, data.number):
             raise HTTPException(409, f"Number {data.number} is already used")
@@ -123,9 +150,11 @@ def create(data: InvoiceIn, business: Business = Depends(get_business), db: Sess
         number = _next_number(db, business, data.type)
 
     inv = Invoice(business_id=business.id, type=data.type, number=number)
+    db.add(inv)  # before _fill links it to another invoice, so the relationship is tracked
     _fill(db, business, inv, data)
+    account_id = cash_bank_account(db, business, data.payment_account_id, data.payment_mode).id
 
-    if data.amount_received and data.type != "estimate":
+    if data.amount_received and data.type in ("sale", "purchase"):
         if data.amount_received > inv.total:
             raise HTTPException(400, "Amount received can't exceed the invoice total")
         inv.payments.append(
@@ -136,12 +165,14 @@ def create(data: InvoiceIn, business: Business = Depends(get_business), db: Sess
                 date=inv.date,
                 amount=data.amount_received,
                 mode=data.payment_mode,
+                account_id=account_id,
             )
         )
     elif data.type == "sale" and inv.party_id is None:
         # A cash sale with no party has nobody to chase, so it is settled on the spot.
         inv.payments.append(
-            Payment(business_id=business.id, direction="in", date=inv.date, amount=inv.total, mode=data.payment_mode)
+            Payment(business_id=business.id, direction="in", date=inv.date, amount=inv.total, mode=data.payment_mode,
+                    account_id=account_id)
         )
     _refresh_paid(inv)
 
@@ -154,7 +185,9 @@ def create(data: InvoiceIn, business: Business = Depends(get_business), db: Sess
 
 @router.get("/{invoice_id}", response_model=InvoiceOut)
 def get(invoice_id: int, business: Business = Depends(get_business), db: Session = Depends(get_db)):
-    return _load(db, business, invoice_id)
+    inv = _load(db, business, invoice_id)
+    require(business, _area(inv.type), READ)
+    return inv
 
 
 @router.put("/{invoice_id}", response_model=InvoiceOut)
@@ -162,6 +195,8 @@ def update(
     invoice_id: int, data: InvoiceUpdate, business: Business = Depends(get_business), db: Session = Depends(get_db)
 ):
     inv = _load(db, business, invoice_id)
+    require(business, _area(inv.type), WRITE)
+    ensure_open(business, inv.date, data.date)
     before = snapshot(inv)
     if data.number and data.number != inv.number:
         if _number_taken(db, business, inv.type, data.number, exclude_id=inv.id):
@@ -188,6 +223,8 @@ def update(
 @router.delete("/{invoice_id}", status_code=204)
 def delete(invoice_id: int, business: Business = Depends(get_business), db: Session = Depends(get_db)):
     inv = _load(db, business, invoice_id)
+    require(business, _area(inv.type), FULL)
+    ensure_open(business, inv.date)
     record(db, business, "delete", inv, snapshot(inv))
     _apply_stock(db, inv, -1)
     db.delete(inv)

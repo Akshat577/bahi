@@ -56,14 +56,14 @@ export default function Payments() {
           <Empty icon={<Wallet className="size-6" />} title="No payments yet" />
         ) : (
           <Table>
-            <thead><tr><th>Date</th><th>Party</th><th>Against</th><th>Mode</th><th>Reference</th><th className="text-right!">Amount</th><th /></tr></thead>
+            <thead><tr><th>Date</th><th>Party</th><th>Against</th><th>Account</th><th>Reference</th><th className="text-right!">Amount</th><th /></tr></thead>
             <tbody>
               {rows.map((p) => (
                 <tr key={p.id} className="hover:bg-slate-50">
                   <td className="whitespace-nowrap text-slate-500">{fmtDate(p.date)}</td>
                   <td className="font-medium text-slate-900">{p.party_id ? <Link to={`/app/parties/${p.party_id}`} className="hover:underline">{p.party_name}</Link> : p.party_name}</td>
                   <td>{p.invoice_id ? <Link to={`/app/invoices/${p.invoice_id}`} className="text-brand-700 hover:underline">{p.invoice_number}</Link> : <span className="text-slate-400">On account</span>}</td>
-                  <td className="capitalize">{p.mode}</td>
+                  <td>{p.account_name ?? "—"} <span className="text-xs capitalize text-slate-400">{p.mode}</span></td>
                   <td className="text-slate-500">{p.reference || "—"}</td>
                   <td className="text-right font-medium tabular-nums">{inr(p.amount)}</td>
                   <td className="text-right"><button className="rounded p-1.5 text-slate-400 hover:bg-red-50 hover:text-red-600" onClick={() => remove(p)} aria-label="Delete"><Trash2 className="size-4" /></button></td>

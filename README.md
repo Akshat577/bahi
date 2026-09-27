@@ -10,7 +10,21 @@ landing page and a logged-in workspace.
 ```
 
 Open http://localhost:5173. The first run creates a virtualenv, installs packages and seeds a demo
-account: **demo@bahi.app / demo1234**. API docs are at http://localhost:8000/docs.
+business. Logins, all with password **demo1234**: `demo@bahi.app` (owner), `staff@bahi.app` (billing staff),
+`ca@bahi.app` (chartered accountant). API docs are at http://localhost:8000/docs.
+
+### Turning on AI (optional)
+
+Bank statement PDFs and AI booking suggestions use Google Gemini (`gemini-2.5-flash` by default). Add your key
+to `backend/.env` (copy `.env.example` first) and restart the API:
+
+```
+GEMINI_API_KEY=your-key
+GEMINI_MODEL=gemini-2.5-flash
+```
+
+Without a key everything else works: CSV/Excel statements are read directly, and suggestions come from your
+booking history, party names and bank rules.
 
 ## What's in it
 
@@ -19,12 +33,19 @@ account: **demo@bahi.app / demo1234**. API docs are at http://localhost:8000/doc
 | Landing page | Hero, features, pricing, FAQ, sign up / log in |
 | Parties | Customers and suppliers, opening balance, running statement (ledger) with CSV export |
 | Items | Products and services with HSN, GST rate, sale/purchase price, stock and low-stock alerts |
+| Credit & debit notes | Sale returns and purchase returns, linked to the original invoice. They reverse stock, reduce GST and the invoice's balance, and post to Sales/Purchase Returns |
 | Sale invoices | GST invoices with CGST+SGST or IGST chosen by place of supply, discounts, round-off, partial payments, print/PDF, WhatsApp share |
 | Estimates | Quotations that convert to a sale invoice in one click |
 | Purchase bills | Supplier bills that add stock and build your payable |
 | Payments | Money in and out, against an invoice or on account |
 | Expenses | Categorised expenses |
-| Reports | Dashboard, GST summary by rate (output vs input tax), profit & loss, stock value |
+| Aging & reminders | Receivables and payables by days overdue (not due, 1–30 … 90+), with one-tap WhatsApp reminders that list overdue invoices |
+| Banking | Import CSV/Excel/PDF statements, auto-match to existing entries, AI and rule suggestions, bulk booking, bank reconciliation statement |
+| GST returns | GSTR-1 JSON (offline tool format) with validation warnings; GSTR-2B upload matched against purchase bills, with one-click fixes |
+| Team & roles | Owner, accountant, billing staff and CA roles, enforced by the API. One login can work across several businesses (a CA with many clients) |
+| Period lock | Lock the books up to a date after filing; nothing dated on or before it can change until the owner or CA unlocks |
+| Accounts | Chart of accounts, multiple cash & bank accounts with opening balances, manual journal vouchers |
+| Reports | Profit & loss (trading + P&L), balance sheet, trial balance, cash & bank statement with cash-flow summary, day book, ledger for any account, GST summary, stock value |
 | Audit Log | Every create, edit and delete with who, when and a field-by-field before/after. Also shown as a History panel on each invoice and party |
 
 ## Layout
@@ -51,6 +72,73 @@ frontend/   React 19 + Vite + Tailwind v4 + React Router
   the old quantities before applying the new ones, and deleting one restores stock and removes its payments.
 - A sale with no party is a cash sale and is marked paid on creation.
 
+## Accounting
+
+Double-entry books, built by `backend/app/services/accounting.py`.
+
+- **Nothing is posted twice.** Sales, purchases, payments and expenses stay the source of truth, and
+  `Books` turns them into journal postings when a report runs. Manual journal vouchers (`journal_entries`)
+  are the only stored postings. The ledger can't drift from the invoices because there's no second copy.
+- **Postings:** a sale debits the party (Sundry Debtors) and credits Sales, Output CGST/SGST/IGST and Round
+  Off. A purchase is the mirror image, using Input GST and Sundry Creditors. Receipts, payments and expenses
+  move money through the cash/bank account chosen on the payment (Cash in hand for cash, the main bank otherwise).
+- **Parties:** every Debtors/Creditors posting carries a party. The balance sheet shows parties who owe you
+  as Sundry Debtors and parties you owe as Sundry Creditors, so it always agrees with the party balances.
+- **Expense categories are expense accounts,** matched by name. Renaming the account renames the category
+  on past expenses too.
+- **Stock uses the periodic method,** as Tally does: purchases are expensed, and closing stock (quantity on
+  the date × the item's current purchase price) goes into the P&L and balance sheet. Stock that existed
+  before the first recorded transaction counts as opening capital. Manual stock edits on an item change
+  that opening figure, and repricing an item revalues all its stock.
+- **Opening balances** of accounts and parties post against Opening Balance Equity.
+- `tests/test_accounting.py` checks a hand-worked scenario end to end: P&L, balance sheet, trial balance,
+  cash & bank, journal validation and account rules.
+
+## Banking and reconciliation
+
+`services/bank_import.py` reads statements. CSV/Excel headers are matched against the column names Indian
+banks use (Narration/Particulars, Withdrawal Amt./Debit/Dr, Cr/Dr flags); dates are read day-first. PDFs, and
+layouts it doesn't recognise, go to Gemini. Each row gets a fingerprint, so re-importing a statement or an
+overlapping period skips rows already imported.
+
+`services/reconcile.py` then, for each line:
+1. **Matches** it to an existing payment, expense or journal on the same account with the same amount within
+   3 days, automatically when there is exactly one candidate.
+2. **Suggests** a booking for the rest, from (in order) how a similar narration was booked before, a party
+   name in the narration (tolerating UPI's truncation), bank patterns (charges, interest, ATM, cash deposit,
+   salary, utilities), then Gemini.
+3. **Books** through the normal payment/expense/journal endpoints, so validation, the period lock and the
+   audit log all apply. Undo deletes the entry created from the line.
+
+The reconciliation statement explains the gap between the bank balance and the books: deposits and payments
+recorded but not yet in the bank, and bank lines not yet booked.
+
+## GST returns
+
+- **GSTR-1** (`services/gstr.py`) sorts a month's sales and credit notes into B2B, B2CL (inter-state to
+  unregistered over ₹1 lakh), B2CS, CDNR, HSN (split B2B/B2C) and the document summary. GSTINs are checked
+  with the official check digit. Validate the JSON in the GSTN offline tool before uploading.
+- **GSTR-2B**: upload the JSON from the portal. Supplier documents match purchase bills by GSTIN and a
+  normalised invoice number (`INV/0012` = `inv-12`). Rows are marked matched, amount differs, probable (same
+  amounts, different number) or not in books. Bills for the month missing from 2B are listed as credit at risk.
+  "Create bill" books a missing invoice (one line per GST rate); "Accept" renumbers a probable match.
+
+## Roles and period lock
+
+Access is checked on the server (`services/permissions.py`) for every request. The UI only hides what the
+server would refuse.
+
+| | Owner | Accountant | Billing staff | CA |
+| --- | --- | --- | --- | --- |
+| Sales, purchases, parties, items, payments, expenses | full | full | add/edit, no delete | view |
+| Accounts, journals, banking, GST | full | full | none | full |
+| Reports, audit log | yes | yes | dashboard only | yes |
+| Team, business settings | yes | view settings | view settings | view settings |
+| Lock/unlock books | yes | no | no | yes |
+
+Requests carry an `X-Business-Id` header, so one login can switch between businesses. Anything dated on or
+before the lock date, and all opening balances, are frozen while locked (HTTP 423).
+
 ## Audit log
 
 - Every write endpoint calls `services/audit.record()` in the same transaction as the change, so a change
@@ -67,9 +155,11 @@ real. `DATABASE_URL` takes any SQLAlchemy URL, so Postgres works too (install `p
 
 ## Not built yet
 
+- No financial-year closing entries. Periods can be locked, but books run continuously and profit carries into the balance sheet.
+- No depreciation schedules, TDS/TCS or cost centres.
 - Money is stored as floats rounded to 2 decimals. Move to integer paise or `Numeric` before production.
-- No migrations yet (tables are created on startup). Add Alembic before the schema changes with real data in it.
-- One user per business, no roles or staff accounts.
-- No e-invoice (IRN), e-way bill or GSTR JSON export.
-- No sale/purchase returns (credit and debit notes).
+- Migrations are a small startup script (`app/migrate.py`) that only adds columns. Move to Alembic before running with real data.
+- Team members are added with a password shown once; there's no email invitation or password reset by email yet.
+- No e-invoice (IRN) or e-way bill. Both need a GST Suvidha Provider (GSP) partner.
+- No GSTR-3B yet. GSTR-1 and 2B cover sales and input credit, so 3B is mostly a summary of the two.
 - Unlinked payments reduce the party balance but aren't auto-allocated to specific invoices.

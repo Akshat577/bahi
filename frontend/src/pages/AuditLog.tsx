@@ -12,11 +12,15 @@ const TYPE_FILTERS = [
   { value: "", label: "All records" },
   { value: "sale", label: "Sale invoices" },
   { value: "estimate", label: "Estimates" },
+  { value: "credit_note", label: "Credit notes" },
+  { value: "debit_note", label: "Debit notes" },
   { value: "purchase", label: "Purchase bills" },
   { value: "payment", label: "Payments" },
   { value: "expense", label: "Expenses" },
   { value: "party", label: "Parties" },
   { value: "item", label: "Items" },
+  { value: "journal", label: "Journal vouchers" },
+  { value: "account", label: "Accounts" },
   { value: "business", label: "Business settings" },
 ];
 

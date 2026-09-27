@@ -1,4 +1,4 @@
-import { ArrowLeft, Download, Pencil, Trash2 } from "lucide-react";
+import { ArrowLeft, Download, MessageCircle, Pencil, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { HistoryCard } from "../components/audit";
@@ -6,7 +6,9 @@ import PartyModal from "../components/PartyModal";
 import PaymentModal from "../components/PaymentModal";
 import { Button, Card, Empty, ErrorNote, PageHeader, Spinner, Table } from "../components/ui";
 import { api } from "../lib/api";
+import { useAuth } from "../lib/auth";
 import { downloadCsv, fmtDate, inr } from "../lib/format";
+import { reminderText, whatsappUrl, type DueInvoice } from "../lib/reminder";
 import { useFetch } from "../lib/hooks";
 import type { LedgerEntry, Party } from "../lib/types";
 import { BalanceText } from "./Parties";
@@ -14,6 +16,7 @@ import { BalanceText } from "./Parties";
 export default function PartyDetail() {
   const { id } = useParams();
   const navigate = useNavigate();
+  const { business } = useAuth();
   const [editing, setEditing] = useState(false);
   const [paying, setPaying] = useState<"in" | "out" | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -36,6 +39,15 @@ export default function PartyDetail() {
     }
   };
 
+  const remind = async () => {
+    // Overdue invoices come from the aging report, so the message matches what the aging tab shows.
+    const aging = await api<{ rows: { party_id: number; invoices: DueInvoice[] }[] }>("/reports/aging").catch(() => null);
+    const invoices = aging?.rows.find((r) => r.party_id === party.id)?.invoices ?? [];
+    window.open(whatsappUrl(party.phone, reminderText(business, party.name, party.balance, invoices)), "_blank", "noopener");
+    await api(`/parties/${party.id}/reminded`, { method: "POST" }).catch(() => {});
+    reload();
+  };
+
   const exportCsv = () =>
     downloadCsv(`${party.name}-statement.csv`, [
       ["Date", "Type", "Reference", "Debit", "Credit", "Balance"],
@@ -50,6 +62,11 @@ export default function PartyDetail() {
         subtitle={<BalanceText value={party.balance} />}
         actions={
           <>
+            {party.balance > 0 && (
+              <Button variant="secondary" onClick={remind} title={party.last_reminded_at ? `Last reminded ${new Date(party.last_reminded_at).toLocaleDateString("en-IN")}` : undefined}>
+                <MessageCircle className="size-4 text-emerald-600" /> Remind
+              </Button>
+            )}
             <Button variant="secondary" onClick={() => setPaying("in")}>Receive payment</Button>
             <Button variant="secondary" onClick={() => setPaying("out")}>Make payment</Button>
             <Button variant="ghost" onClick={() => setEditing(true)} aria-label="Edit"><Pencil className="size-4" /></Button>

@@ -20,7 +20,7 @@ interface DashboardData {
   recent: InvoiceSummary[];
 }
 
-const TYPE_LABEL = { sale: "Sale", purchase: "Purchase", estimate: "Estimate" };
+const TYPE_LABEL = { sale: "Sale", purchase: "Purchase", estimate: "Estimate", credit_note: "Credit note", debit_note: "Debit note" };
 const compact = (v: number) => (v >= 1e5 ? `${(v / 1e5).toFixed(1)}L` : v >= 1e3 ? `${(v / 1e3).toFixed(0)}k` : String(v));
 
 export default function Dashboard() {
