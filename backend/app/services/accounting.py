@@ -29,6 +29,7 @@ from ..models import (
     InvoiceLine,
     Item,
     JournalEntry,
+    JournalLine,
     Membership,
     Party,
     Payment,
@@ -146,6 +147,8 @@ class Voucher:
     source: str | None = None  # invoice | payment | expense | journal
     source_id: int | None = None
     lines: list[Line] = field(default_factory=list)
+    # Bill-wise reference for the party line: ("New Ref" | "Agst Ref" | "On Account", bill name or None)
+    bill: tuple[str, str | None] | None = None
 
     def post(self, account: Account, amount: float, party_id: int | None = None) -> None:
         """Positive amounts debit, negative amounts credit, zero is skipped."""
@@ -229,9 +232,16 @@ class Books:
             return conds
 
         for inv in db.scalars(
-            select(Invoice).where(Invoice.business_id == bid, Invoice.type != "estimate", *dated(Invoice.date))
+            select(Invoice)
+            .options(selectinload(Invoice.against))
+            .where(Invoice.business_id == bid, Invoice.type != "estimate", *dated(Invoice.date))
         ):
             who = self._party_name(inv.party_id)
+            # Bill-wise reference for the party: a sale/purchase opens a bill; a note settles the original one.
+            if inv.type in ("sale", "purchase"):
+                bill = ("New Ref", inv.number)
+            else:
+                bill = ("Agst Ref", inv.against.number) if inv.against else ("On Account", None)
             if inv.type == "sale":
                 v = Voucher("Sale", inv.date, inv.number, f"Sale to {who}", "invoice", inv.id)
                 v.post(c["ar"], inv.total, inv.party_id)
@@ -264,6 +274,7 @@ class Books:
                 v.post(c["input_sgst"], -inv.sgst)
                 v.post(c["input_igst"], -inv.igst)
                 v.post(c["round_off"], -inv.round_off)
+            v.bill = bill
             out.append(v)
 
         for p in db.scalars(
@@ -282,6 +293,7 @@ class Books:
                 v = Voucher("Payment", p.date, ref, f"Paid to {who} ({p.mode})", "payment", p.id)
                 v.post(c["ap"], p.amount, p.party_id)
                 v.post(money, -p.amount)
+            v.bill = ("Agst Ref", p.invoice.number) if p.invoice else ("On Account", None)
             out.append(v)
 
         for e in db.scalars(select(Expense).where(Expense.business_id == bid, *dated(Expense.date))):
@@ -298,6 +310,7 @@ class Books:
         ):
             v = Voucher("Journal", j.date, j.number, j.narration or "Journal entry", "journal", j.id)
             v.lines = [Line(l.account_id, l.debit, l.credit, l.party_id) for l in j.lines]
+            v.bill = ("On Account", None)
             out.append(v)
 
         out.sort(key=lambda v: (v.date or date.min, _KIND_ORDER[v.kind], v.source_id or 0))
@@ -637,3 +650,37 @@ class Books:
         bal[self.chart["ar"].id] = debtors
         bal[self.chart["ap"].id] = -creditors
         return bal
+
+
+def money_balances(db: Session, business_id: int) -> dict[int, float]:
+    """Today's balance of each cash/bank account, from a few SQL totals rather than rebuilding the books.
+
+    Money only moves through payments, expenses and journal lines, so these sums equal the ledger.
+    """
+    accounts = db.scalars(
+        select(Account).where(Account.business_id == business_id, Account.subtype.in_(CASH_BANK))
+    ).all()
+    bal = {a.id: a.opening_balance for a in accounts}
+    ids = list(bal)
+    if not ids:
+        return {}
+    for account_id, direction, total in db.execute(
+        select(Payment.account_id, Payment.direction, func.sum(Payment.amount))
+        .where(Payment.business_id == business_id, Payment.account_id.in_(ids))
+        .group_by(Payment.account_id, Payment.direction)
+    ):
+        bal[account_id] += total if direction == "in" else -total
+    for account_id, total in db.execute(
+        select(Expense.account_id, func.sum(Expense.amount))
+        .where(Expense.business_id == business_id, Expense.account_id.in_(ids))
+        .group_by(Expense.account_id)
+    ):
+        bal[account_id] -= total
+    for account_id, net in db.execute(
+        select(JournalLine.account_id, func.sum(JournalLine.debit - JournalLine.credit))
+        .join(JournalEntry)
+        .where(JournalEntry.business_id == business_id, JournalLine.account_id.in_(ids))
+        .group_by(JournalLine.account_id)
+    ):
+        bal[account_id] += net
+    return {k: r2(v) for k, v in bal.items()}

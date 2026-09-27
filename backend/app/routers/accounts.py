@@ -7,7 +7,7 @@ from ..db import get_db
 from ..models import Account, BankStatement, Business, Expense, JournalLine, Payment
 from ..schemas import AccountIn, AccountOut
 from ..security import get_business
-from ..services.accounting import TYPE_ORDER, Books
+from ..services.accounting import TYPE_ORDER, Books, money_balances
 from ..services.audit import record, snapshot
 from ..services.permissions import FULL, READ, WRITE, ensure_opening_editable, level, require
 from .common import owned
@@ -44,6 +44,13 @@ def list_accounts(kind: str | None = None, business: Business = Depends(get_busi
         pass  # payment and expense forms need the list of cash/bank accounts
     else:
         require(business, "accounting", READ)
+    if kind == "cash_bank":  # payment and expense forms: cheap totals instead of rebuilding the books
+        rows = db.scalars(
+            select(Account).where(Account.business_id == business.id, Account.subtype.in_(("cash", "bank")))
+        ).all()
+        balances = money_balances(db, business.id)
+        rows = sorted(rows, key=lambda a: ({"cash": 0, "bank": 1}[a.subtype], a.system_key is None, a.name.lower()))
+        return [_out(a, balances) for a in rows]
     books = Books(db, business)
     balances = books.account_balances()
     # Cash and bank first (cash before bank), then system accounts, then the user's own.

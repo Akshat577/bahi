@@ -434,3 +434,36 @@ class GstinCache(Base):
     gstin: Mapped[str] = mapped_column(String(15), primary_key=True)
     data: Mapped[dict] = mapped_column(JSON)
     fetched_at: Mapped[datetime] = mapped_column(default=utcnow)
+
+
+class TallyLedgerName(Base):
+    """What a Bahi account or party is called in the client's Tally, and which Tally group it sits in.
+
+    Only set when it differs from the default, e.g. Tally already has "HDFC Bank A/c" for our "HDFC Current A/c".
+    """
+
+    __tablename__ = "tally_ledger_names"
+    __table_args__ = (UniqueConstraint("business_id", "kind", "ref_id"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    business_id: Mapped[int] = mapped_column(ForeignKey("businesses.id", ondelete="CASCADE"), index=True)
+    kind: Mapped[str] = mapped_column(String(10))  # account | party | walkin
+    ref_id: Mapped[int] = mapped_column(default=0)
+    tally_name: Mapped[str | None] = mapped_column(String(200))
+    tally_group: Mapped[str | None] = mapped_column(String(100))
+
+
+class TallySyncKey(Base):
+    """A key the Tally connector on a CA's PC uses to fetch this business's export. Only its hash is stored."""
+
+    __tablename__ = "tally_sync_keys"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    business_id: Mapped[int] = mapped_column(ForeignKey("businesses.id", ondelete="CASCADE"), index=True)
+    label: Mapped[str] = mapped_column(String(100))
+    key_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    prefix: Mapped[str] = mapped_column(String(16))
+    created_by: Mapped[str] = mapped_column(String(100))
+    created_at: Mapped[datetime] = mapped_column(default=utcnow)
+    last_used_at: Mapped[datetime | None]
+    revoked_at: Mapped[datetime | None]

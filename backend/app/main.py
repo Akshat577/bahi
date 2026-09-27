@@ -16,6 +16,7 @@ from .routers import (
     auth,
     bank,
     business,
+    clients,
     expenses,
     gst,
     gstin,
@@ -25,6 +26,7 @@ from .routers import (
     parties,
     payments,
     reports,
+    tally,
     team,
 )
 from .services.accounting import backfill
@@ -71,6 +73,8 @@ for module in (
     bank,
     gst,
     gstin,
+    tally,
+    clients,
 ):
     api.include_router(module.router)
 

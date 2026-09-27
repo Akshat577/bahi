@@ -13,6 +13,8 @@ const AuditLog = lazy(() => import("./pages/AuditLog"));
 const Gst = lazy(() => import("./pages/Gst"));
 const Banking = lazy(() => import("./pages/Banking"));
 const Team = lazy(() => import("./pages/Team"));
+const Tally = lazy(() => import("./pages/Tally"));
+const Clients = lazy(() => import("./pages/Clients"));
 const AuthPage = lazy(() => import("./pages/Auth").then((m) => ({ default: m.AuthPage })));
 const Dashboard = lazy(() => import("./pages/Dashboard"));
 const Expenses = lazy(() => import("./pages/Expenses"));
@@ -77,6 +79,8 @@ export default function App() {
         <Route path="banking" element={<RequireArea area="banking"><Banking /></RequireArea>} />
         <Route path="gst" element={<RequireArea area="gst"><Gst /></RequireArea>} />
         <Route path="reports" element={<RequireArea area="reports"><Reports /></RequireArea>} />
+        <Route path="tally" element={<RequireArea area="reports"><Tally /></RequireArea>} />
+        <Route path="clients" element={<Clients />} />
         <Route path="audit" element={<RequireArea area="audit"><AuditLog /></RequireArea>} />
         <Route path="settings" element={<SettingsPage />} />
         <Route path="team" element={<RequireArea area="team"><Team /></RequireArea>} />

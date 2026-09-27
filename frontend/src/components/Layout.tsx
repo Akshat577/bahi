@@ -1,5 +1,5 @@
 import {
-  BarChart3, Building2, FileCheck2, FileText, History, Landmark, LayoutDashboard, LogOut, Menu, Package, Plus, Receipt, Settings, ShoppingCart, Undo2, UserCog, Users, Lock, Wallet, X, ClipboardList,
+  BarChart3, Building2, FileCheck2, FileText, History, Landmark, LayoutDashboard, LogOut, Menu, Package, Plus, Receipt, Settings, ShoppingCart, Undo2, UserCog, Users, Lock, Wallet, X, ClipboardList, Briefcase, ArrowRightLeft,
 } from "lucide-react";
 import { useState } from "react";
 import { Link, NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
@@ -9,11 +9,12 @@ import type { Area } from "../lib/types";
 import Logo from "./Logo";
 import { cx } from "./ui";
 
-type NavItem = { to: string; label: string; icon: typeof FileText; end?: boolean; area?: Area };
+type NavItem = { to: string; label: string; icon: typeof FileText; end?: boolean; area?: Area; clients?: boolean };
 
 // Grouped like a ledger book: day-to-day billing first, then the books, then admin.
 const NAV: { heading?: string; items: NavItem[] }[] = [
   { items: [
+    { to: "/app/clients", label: "Clients", icon: Briefcase, clients: true },
     { to: "/app", label: "Dashboard", icon: LayoutDashboard, end: true },
     { to: "/app/parties", label: "Parties", icon: Users, area: "masters" },
     { to: "/app/items", label: "Items", icon: Package, area: "masters" },
@@ -34,6 +35,7 @@ const NAV: { heading?: string; items: NavItem[] }[] = [
     { to: "/app/accounts", label: "Accounts", icon: Landmark, area: "accounting" },
     { to: "/app/gst", label: "GST Returns", icon: FileCheck2, area: "gst" },
     { to: "/app/reports", label: "Reports", icon: BarChart3, area: "reports" },
+    { to: "/app/tally", label: "Tally", icon: ArrowRightLeft, area: "reports" },
   ] },
   { heading: "Admin", items: [
     { to: "/app/team", label: "Team", icon: UserCog, area: "team" },
@@ -47,7 +49,9 @@ export default function Layout() {
   const [open, setOpen] = useState(false);
   const { pathname } = useLocation();
   const navigate = useNavigate();
-  const nav = NAV.map((g) => ({ ...g, items: g.items.filter((i) => !i.area || can(i.area)) })).filter((g) => g.items.length);
+  // The Clients page matters to anyone working across businesses, a CA above all.
+  const multi = !!me && (me.businesses.length > 1 || me.businesses.some((b) => b.role === "ca"));
+  const nav = NAV.map((g) => ({ ...g, items: g.items.filter((i) => (!i.area || can(i.area)) && (!i.clients || multi)) })).filter((g) => g.items.length);
 
   const sidebar = (
     <nav className="flex h-full flex-col bg-slate-900 text-slate-300">

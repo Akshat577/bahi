@@ -102,6 +102,8 @@ cd backend && .venv/bin/alembic revision --autogenerate -m "what changed"
 | Period lock | Lock the books up to a date after filing; nothing dated on or before it can change until the owner or CA unlocks |
 | Accounts | Chart of accounts, multiple cash & bank accounts with opening balances, manual journal vouchers |
 | Reports | Profit & loss (trading + P&L), balance sheet, trial balance, cash & bank statement with cash-flow summary, day book, ledger for any account, GST summary, stock value |
+| Tally | TallyPrime XML export (masters with openings and GST details, then vouchers with bill-wise references), ledger name/group mapping, and a PowerShell connector that pushes straight into TallyPrime on port 9000 |
+| Clients | One dashboard for everyone working across businesses (CAs): receivables, overdue, cash & bank, bank lines to review, GST status and lock date per client, plus adding a new client with their own login |
 | Audit Log | Every create, edit and delete with who, when and a field-by-field before/after. Also shown as a History panel on each invoice and party |
 
 ## Layout
@@ -208,6 +210,39 @@ payments or expenses. To let CAs book those too, give the `ca` role `payments`/`
 
 Requests carry an `X-Business-Id` header, so one login can switch between businesses. Anything dated on or
 before the lock date, and all opening balances, are frozen while locked (HTTP 423).
+
+## TallyPrime
+
+TallyPrime runs on the user's Windows PC and its XML server only listens locally, so a hosted app can't
+call it. Bahi offers two ways in, both using Tally's own XML import format (`services/tally.py`):
+
+1. **Files** (Tally page → Masters, then Transactions): import with *Alt+O Import → Masters*, then
+   *Alt+O → Transactions*. Works in any TallyPrime edition, including the free/educational mode.
+2. **Connector** (`GET /api/tally/connector.ps1`): a PowerShell script run on the Tally PC with a sync key.
+   It fetches the same XML and posts it to `http://localhost:9000`, printing created/altered/errors.
+   Enable it in TallyPrime under *F1 Help → Settings → Connectivity* (port 9000). Keys only read this
+   business's export, are stored hashed and can be revoked.
+
+What's exported:
+- **Ledgers:** chart accounts, parties under Sundry Debtors/Creditors (with GSTIN, state, address, and
+  bill-wise on), and tax ledgers under Duties & Taxes with their GST duty head.
+- **Opening balances** as on the export's start date. Earlier profit goes to "Retained Earnings (Bahi)",
+  so the openings always balance.
+- **Vouchers:** Sales, Purchase, Credit/Debit Note, Receipt, Payment, Journal, and Contra for cash/bank
+  transfers, in accounting-voucher view.
+  - Bill allocations: New Ref for invoices, Agst Ref for payments and notes against an invoice.
+  - Each voucher has a fixed REMOTEID, so re-importing a period alters those vouchers instead of
+    duplicating them.
+- **Name mapping:** rename or regroup any ledger to match an existing Tally company. Names that clash with
+  Tally's reserved group names get " A/c" appended.
+
+Not exported:
+- Stock items and quantities. Vouchers are accounting-only; keep inventory in Bahi, or create stock items
+  in Tally separately.
+- GST tax classification details on sales ledgers, so Tally's own GSTR reports won't be complete. File
+  GST from Bahi.
+
+Always do the first import into a test company or a backup.
 
 ## Audit log
 
