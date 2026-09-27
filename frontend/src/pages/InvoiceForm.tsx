@@ -1,0 +1,316 @@
+import { ArrowLeft, Plus, Trash2, UserPlus } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
+import PartyModal from "../components/PartyModal";
+import { MODES } from "../components/PaymentModal";
+import { Button, Card, ErrorNote, Field, Input, PageHeader, Select, Spinner, Textarea } from "../components/ui";
+import { api } from "../lib/api";
+import { useAuth } from "../lib/auth";
+import { addDays, inr, isoDate, num } from "../lib/format";
+import { computeLine, computeTotals, GST_RATES } from "../lib/gst";
+import { STATES } from "../lib/states";
+import type { Invoice, InvoiceType, Item, Party, PaymentMode } from "../lib/types";
+import { DOC } from "./InvoiceList";
+
+interface FormLine {
+  key: number;
+  item_id: number | null;
+  name: string;
+  hsn: string;
+  unit: string;
+  qty: string;
+  rate: string;
+  discount_pct: string;
+  tax_rate: string;
+}
+
+let nextKey = 1;
+const blankLine = (): FormLine => ({ key: nextKey++, item_id: null, name: "", hsn: "", unit: "PCS", qty: "1", rate: "", discount_pct: "", tax_rate: "0" });
+const toNums = (l: FormLine) => ({ qty: Number(l.qty) || 0, rate: Number(l.rate) || 0, discount_pct: Number(l.discount_pct) || 0, tax_rate: Number(l.tax_rate) || 0 });
+
+export default function InvoiceForm({ type: typeProp }: { type?: InvoiceType }) {
+  const { id } = useParams();
+  const [params] = useSearchParams();
+  const navigate = useNavigate();
+  const { business, refresh } = useAuth();
+
+  const [existing, setExisting] = useState<Invoice | null>(null);
+  const [parties, setParties] = useState<Party[]>([]);
+  const [items, setItems] = useState<Item[]>([]);
+  const [ready, setReady] = useState(false);
+
+  const [partyId, setPartyId] = useState<string>(params.get("party") ?? "");
+  const [number, setNumber] = useState("");
+  const [date, setDate] = useState(isoDate());
+  const [dueDate, setDueDate] = useState(addDays(isoDate(), 15));
+  const [pos, setPos] = useState("");
+  const [notes, setNotes] = useState("");
+  const [lines, setLines] = useState<FormLine[]>([blankLine()]);
+  const [received, setReceived] = useState("");
+  const [mode, setMode] = useState<PaymentMode>("cash");
+  const [addingParty, setAddingParty] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+
+  const type: InvoiceType = existing?.type ?? typeProp ?? "sale";
+  const doc = DOC[type];
+  const priceKey = type === "purchase" ? "purchase_price" : "sale_price";
+
+  useEffect(() => {
+    Promise.all([
+      api<Party[]>("/parties"),
+      api<Item[]>("/items"),
+      id ? api<Invoice>(`/invoices/${id}`) : Promise.resolve(null),
+    ])
+      .then(([p, i, inv]) => {
+        setParties(p);
+        setItems(i);
+        if (inv) {
+          setExisting(inv);
+          setPartyId(inv.party_id ? String(inv.party_id) : "");
+          setNumber(inv.number);
+          setDate(inv.date);
+          setDueDate(inv.due_date ?? "");
+          setPos(inv.place_of_supply ?? "");
+          setNotes(inv.notes ?? "");
+          setLines(inv.lines.map((l) => ({
+            key: nextKey++, item_id: l.item_id, name: l.name, hsn: l.hsn ?? "", unit: l.unit ?? "",
+            qty: String(l.qty), rate: String(l.rate), discount_pct: l.discount_pct ? String(l.discount_pct) : "", tax_rate: String(l.tax_rate),
+          })));
+        } else {
+          const pre = p.find((x) => String(x.id) === params.get("party"));
+          setPos(pre?.state ?? business?.state ?? "");
+        }
+      })
+      .catch((e) => setError(e.message))
+      .finally(() => setReady(true));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [id]);
+
+  const party = parties.find((p) => String(p.id) === partyId) ?? null;
+  const interstate = Boolean(business?.state && pos && business.state !== pos);
+  const totals = useMemo(() => computeTotals(lines.filter((l) => l.name).map(toNums), interstate), [lines, interstate]);
+  const itemsByName = useMemo(() => new Map(items.map((i) => [i.name.toLowerCase(), i])), [items]);
+
+  const pickParty = (value: string) => {
+    setPartyId(value);
+    const p = parties.find((x) => String(x.id) === value);
+    setPos(p?.state || business?.state || "");
+  };
+
+  const updateLine = (key: number, patch: Partial<FormLine>) =>
+    setLines((ls) => ls.map((l) => (l.key === key ? { ...l, ...patch } : l)));
+
+  const setLineName = (key: number, name: string) => {
+    const item = itemsByName.get(name.trim().toLowerCase());
+    if (item) {
+      updateLine(key, {
+        name: item.name, item_id: item.id, hsn: item.hsn ?? "", unit: item.unit,
+        rate: String(item[priceKey] || ""), tax_rate: String(item.tax_rate),
+      });
+    } else {
+      setLines((ls) => ls.map((l) => (l.key === key ? { ...l, name, item_id: l.item_id && items.find((i) => i.id === l.item_id)?.name === name ? l.item_id : null } : l)));
+    }
+  };
+
+  const save = async () => {
+    setError(null);
+    const filled = lines.filter((l) => l.name.trim());
+    if (!filled.length) return setError("Add at least one item.");
+    if (filled.some((l) => !(Number(l.qty) > 0))) return setError("Every line needs a quantity above zero.");
+    setSaving(true);
+    const body = {
+      number: number.trim() || null,
+      date,
+      due_date: type === "estimate" ? null : dueDate || null,
+      party_id: partyId ? Number(partyId) : null,
+      place_of_supply: pos || null,
+      notes: notes || null,
+      lines: filled.map((l) => ({ item_id: l.item_id, name: l.name.trim(), hsn: l.hsn || null, unit: l.unit || null, ...toNums(l) })),
+      ...(existing ? {} : { type, amount_received: Number(received) || 0, payment_mode: mode }),
+    };
+    try {
+      const saved = existing
+        ? await api<Invoice>(`/invoices/${existing.id}`, { method: "PUT", body })
+        : await api<Invoice>("/invoices", { body });
+      refresh().catch(() => {}); // pick up the next invoice number
+      navigate(`/app/invoices/${saved.id}`, { replace: true });
+    } catch (e) {
+      setError((e as Error).message);
+      setSaving(false);
+    }
+  };
+
+  if (!ready) return <Spinner />;
+
+  const nextNo = type === "sale" ? business?.next_sale_no : type === "estimate" ? business?.next_estimate_no : business?.next_purchase_no;
+  const prefix = type === "sale" ? business?.sale_prefix : type === "estimate" ? business?.estimate_prefix : business?.purchase_prefix;
+
+  return (
+    <>
+      <Link to={existing ? `/app/invoices/${existing.id}` : doc.path} className="mb-3 inline-flex items-center gap-1 text-sm text-slate-500 hover:text-slate-800">
+        <ArrowLeft className="size-4" /> Back
+      </Link>
+      <PageHeader title={existing ? `Edit ${doc.one.toLowerCase()} ${existing.number}` : `New ${doc.one.toLowerCase()}`} />
+
+      <Card className="p-5">
+        <div className="grid gap-4 md:grid-cols-4">
+          <Field label={type === "purchase" ? "Supplier" : "Customer"} className="md:col-span-2">
+            <div className="flex gap-2">
+              <Select value={partyId} onChange={(e) => pickParty(e.target.value)}>
+                <option value="">{type === "sale" ? "Cash sale (no party)" : "Select party"}</option>
+                {parties.map((p) => <option key={p.id} value={p.id}>{p.name}{p.phone ? ` · ${p.phone}` : ""}</option>)}
+              </Select>
+              <Button variant="secondary" onClick={() => setAddingParty(true)} aria-label="Add party" title="Add party"><UserPlus className="size-4" /></Button>
+            </div>
+            {party && (
+              <p className="mt-1 text-xs text-slate-500">
+                {party.gstin ? `GSTIN ${party.gstin}` : "No GSTIN (B2C)"} · Balance {inr(Math.abs(party.balance))} {party.balance >= 0 ? "to receive" : "to pay"}
+              </p>
+            )}
+          </Field>
+          <Field label={type === "purchase" ? "Bill number" : `${doc.one} number`}>
+            <Input value={number} onChange={(e) => setNumber(e.target.value)} placeholder={existing ? "" : `${prefix ?? ""}${nextNo ?? ""} (auto)`} />
+          </Field>
+          <Field label="Date">
+            <Input type="date" value={date} onChange={(e) => setDate(e.target.value)} />
+          </Field>
+          <Field label="Place of supply" hint={interstate ? "Inter-state: IGST applies" : "Intra-state: CGST + SGST apply"} className="md:col-span-2">
+            <Select value={pos} onChange={(e) => setPos(e.target.value)}>
+              <option value="">Select state</option>
+              {STATES.map((s) => <option key={s} value={s}>{s}</option>)}
+            </Select>
+          </Field>
+          {type !== "estimate" && (
+            <Field label="Due date">
+              <Input type="date" value={dueDate} onChange={(e) => setDueDate(e.target.value)} />
+            </Field>
+          )}
+        </div>
+      </Card>
+
+      <Card className="mt-5">
+        <datalist id="item-names">
+          {items.map((i) => <option key={i.id} value={i.name}>{i.track_stock ? `Stock: ${num(i.stock_qty)} ${i.unit}` : "Service"}</option>)}
+        </datalist>
+        <div className="overflow-x-auto">
+          <table className="w-full min-w-[860px] text-sm">
+            <thead className="bg-slate-50 text-left text-xs font-semibold uppercase tracking-wide text-slate-500">
+              <tr>
+                <th className="w-8 px-3 py-2.5">#</th>
+                <th className="px-2 py-2.5">Item</th>
+                <th className="w-24 px-2 py-2.5">HSN</th>
+                <th className="w-20 px-2 py-2.5">Qty</th>
+                <th className="w-20 px-2 py-2.5">Unit</th>
+                <th className="w-28 px-2 py-2.5">Rate (₹)</th>
+                <th className="w-20 px-2 py-2.5">Disc %</th>
+                <th className="w-24 px-2 py-2.5">GST</th>
+                <th className="w-28 px-2 py-2.5 text-right">Amount</th>
+                <th className="w-10" />
+              </tr>
+            </thead>
+            <tbody>
+              {lines.map((l, idx) => {
+                const c = computeLine(toNums(l));
+                const item = l.item_id ? items.find((i) => i.id === l.item_id) : null;
+                const short = type === "sale" && item?.track_stock && Number(l.qty) > item.stock_qty;
+                return (
+                  <tr key={l.key} className="border-t border-slate-100 align-top">
+                    <td className="px-3 py-2.5 text-slate-400">{idx + 1}</td>
+                    <td className="px-2 py-1.5">
+                      <Input list="item-names" value={l.name} onChange={(e) => setLineName(l.key, e.target.value)} placeholder="Type or pick an item" />
+                      {short && <p className="mt-1 text-xs text-amber-600">Only {num(item!.stock_qty)} {item!.unit} in stock</p>}
+                    </td>
+                    <td className="px-2 py-1.5"><Input value={l.hsn} onChange={(e) => updateLine(l.key, { hsn: e.target.value })} /></td>
+                    <td className="px-2 py-1.5"><Input type="number" min={0} step="any" value={l.qty} onChange={(e) => updateLine(l.key, { qty: e.target.value })} /></td>
+                    <td className="px-2 py-1.5"><Input value={l.unit} onChange={(e) => updateLine(l.key, { unit: e.target.value })} /></td>
+                    <td className="px-2 py-1.5"><Input type="number" min={0} step="0.01" value={l.rate} onChange={(e) => updateLine(l.key, { rate: e.target.value })} /></td>
+                    <td className="px-2 py-1.5"><Input type="number" min={0} max={100} step="0.01" value={l.discount_pct} onChange={(e) => updateLine(l.key, { discount_pct: e.target.value })} /></td>
+                    <td className="px-2 py-1.5">
+                      <select className="w-full rounded-lg border border-slate-300 bg-white px-2 py-2 text-sm" value={l.tax_rate} onChange={(e) => updateLine(l.key, { tax_rate: e.target.value })}>
+                        {GST_RATES.map((r) => <option key={r} value={r}>{r}%</option>)}
+                      </select>
+                    </td>
+                    <td className="px-2 py-2.5 text-right tabular-nums">
+                      {inr(c.amount)}
+                      {c.tax > 0 && <p className="text-xs text-slate-400">incl. {inr(c.tax)} tax</p>}
+                    </td>
+                    <td className="py-1.5 pr-2">
+                      <button className="rounded p-2 text-slate-400 hover:bg-red-50 hover:text-red-600 disabled:opacity-30" disabled={lines.length === 1} onClick={() => setLines((ls) => ls.filter((x) => x.key !== l.key))} aria-label="Remove line">
+                        <Trash2 className="size-4" />
+                      </button>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+        <div className="border-t border-slate-100 p-3">
+          <Button variant="ghost" size="sm" onClick={() => setLines((ls) => [...ls, blankLine()])}><Plus className="size-4" /> Add row</Button>
+        </div>
+      </Card>
+
+      <div className="mt-5 grid gap-5 lg:grid-cols-2">
+        <Card className="space-y-4 p-5">
+          <Field label="Notes (printed on the invoice)">
+            <Textarea value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Thank you for your business!" />
+          </Field>
+          {!existing && type !== "estimate" && (
+            <div className="grid gap-4 sm:grid-cols-2">
+              <Field label={type === "sale" ? "Amount received now (₹)" : "Amount paid now (₹)"} hint={type === "sale" && !partyId ? "Cash sales are marked fully paid" : undefined}>
+                <div className="flex gap-2">
+                  <Input type="number" min={0} step="0.01" value={received} onChange={(e) => setReceived(e.target.value)} placeholder="0" disabled={type === "sale" && !partyId} />
+                  <Button variant="secondary" size="sm" onClick={() => setReceived(String(totals.total))} disabled={type === "sale" && !partyId}>Full</Button>
+                </div>
+              </Field>
+              <Field label="Payment mode">
+                <Select value={mode} onChange={(e) => setMode(e.target.value as PaymentMode)}>
+                  {MODES.map((m) => <option key={m.value} value={m.value}>{m.label}</option>)}
+                </Select>
+              </Field>
+            </div>
+          )}
+        </Card>
+
+        <Card className="p-5">
+          <dl className="space-y-2 text-sm">
+            <div className="flex justify-between"><dt className="text-slate-500">Taxable amount</dt><dd className="tabular-nums">{inr(totals.subtotal)}</dd></div>
+            {totals.discount > 0 && <div className="flex justify-between"><dt className="text-slate-500">Discount given</dt><dd className="tabular-nums">−{inr(totals.discount)}</dd></div>}
+            {interstate ? (
+              <div className="flex justify-between"><dt className="text-slate-500">IGST</dt><dd className="tabular-nums">{inr(totals.igst)}</dd></div>
+            ) : (
+              <>
+                <div className="flex justify-between"><dt className="text-slate-500">CGST</dt><dd className="tabular-nums">{inr(totals.cgst)}</dd></div>
+                <div className="flex justify-between"><dt className="text-slate-500">SGST</dt><dd className="tabular-nums">{inr(totals.sgst)}</dd></div>
+              </>
+            )}
+            <div className="flex justify-between"><dt className="text-slate-500">Round off</dt><dd className="tabular-nums">{inr(totals.roundOff)}</dd></div>
+            <div className="flex justify-between border-t border-slate-200 pt-3 text-lg font-semibold text-slate-900"><dt>Total</dt><dd className="tabular-nums">{inr(totals.total)}</dd></div>
+            {!existing && Number(received) > 0 && (
+              <div className="flex justify-between text-slate-500"><dt>Balance</dt><dd className="tabular-nums">{inr(totals.total - Number(received))}</dd></div>
+            )}
+          </dl>
+          <div className="mt-5 space-y-3">
+            <ErrorNote message={error} />
+            <div className="flex justify-end gap-2">
+              <Button variant="secondary" onClick={() => navigate(-1)}>Cancel</Button>
+              <Button onClick={save} loading={saving}>{existing ? "Save changes" : `Save ${doc.one.toLowerCase()}`}</Button>
+            </div>
+          </div>
+        </Card>
+      </div>
+
+      <PartyModal
+        open={addingParty}
+        onClose={() => setAddingParty(false)}
+        defaultType={type === "purchase" ? "supplier" : "customer"}
+        onSaved={(p) => {
+          setParties((ps) => [...ps, p].sort((a, b) => a.name.localeCompare(b.name)));
+          setPartyId(String(p.id));
+          setPos(p.state || business?.state || "");
+        }}
+      />
+    </>
+  );
+}

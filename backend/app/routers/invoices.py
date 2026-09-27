@@ -1,0 +1,222 @@
+from datetime import date
+
+from fastapi import APIRouter, Depends, HTTPException, Response
+from sqlalchemy import select
+from sqlalchemy.orm import Session, selectinload
+
+from ..db import get_db
+from ..models import Business, Invoice, InvoiceLine, Item, Party, Payment
+from ..schemas import InvoiceIn, InvoiceOut, InvoiceSummary, InvoiceUpdate
+from ..security import get_business
+from ..services.audit import record, snapshot
+from ..services.gst import compute_invoice, r2
+from .common import in_range, owned
+
+router = APIRouter(prefix="/invoices", tags=["invoices"])
+
+# How each document type moves stock. Estimates are only quotes, so they don't.
+STOCK_DIRECTION = {"sale": -1, "purchase": 1, "estimate": 0}
+_COUNTERS = {
+    "sale": ("sale_prefix", "next_sale_no"),
+    "estimate": ("estimate_prefix", "next_estimate_no"),
+    "purchase": ("purchase_prefix", "next_purchase_no"),
+}
+
+
+def _number_taken(db: Session, business: Business, kind: str, number: str, exclude_id: int | None = None) -> bool:
+    stmt = select(Invoice.id).where(
+        Invoice.business_id == business.id, Invoice.type == kind, Invoice.number == number
+    )
+    if exclude_id:
+        stmt = stmt.where(Invoice.id != exclude_id)
+    return db.scalar(stmt) is not None
+
+
+def _next_number(db: Session, business: Business, kind: str) -> str:
+    prefix_attr, counter_attr = _COUNTERS[kind]
+    prefix = getattr(business, prefix_attr) or ""
+    n = getattr(business, counter_attr)
+    # Skip past numbers the user typed in by hand, so the auto series never collides.
+    while _number_taken(db, business, kind, f"{prefix}{n}"):
+        n += 1
+    setattr(business, counter_attr, n + 1)
+    return f"{prefix}{n}"
+
+
+def _apply_stock(db: Session, inv: Invoice, sign: int) -> None:
+    factor = STOCK_DIRECTION[inv.type] * sign
+    if not factor:
+        return
+    for line in inv.lines:
+        if line.item_id is None:
+            continue
+        item = db.get(Item, line.item_id)
+        if item and item.track_stock:
+            item.stock_qty = round(item.stock_qty + factor * line.qty, 3)
+
+
+def _fill(db: Session, business: Business, inv: Invoice, data: InvoiceUpdate) -> None:
+    party = owned(db, Party, data.party_id, business, "Party")
+    for line in data.lines:
+        owned(db, Item, line.item_id, business, "Item")
+
+    place = data.place_of_supply or (party.state if party else None) or business.state
+    interstate = bool(business.state and place and business.state != place)
+    calc = compute_invoice([line.model_dump() for line in data.lines], interstate)
+
+    inv.date = data.date
+    inv.due_date = data.due_date
+    inv.party_id = data.party_id
+    inv.party = party
+    inv.place_of_supply = place
+    inv.is_interstate = interstate
+    inv.notes = data.notes
+    inv.lines = [InvoiceLine(**line) for line in calc.pop("lines")]
+    for k, v in calc.items():
+        setattr(inv, k, v)
+
+
+def _refresh_paid(inv: Invoice) -> None:
+    inv.amount_paid = r2(sum(p.amount for p in inv.payments))
+
+
+def _load(db: Session, business: Business, invoice_id: int) -> Invoice:
+    return owned(db, Invoice, invoice_id, business, "Invoice")
+
+
+@router.get("", response_model=list[InvoiceSummary])
+def list_invoices(
+    type: str | None = None,
+    party_id: int | None = None,
+    status: str | None = None,
+    q: str | None = None,
+    date_from: date | None = None,
+    date_to: date | None = None,
+    business: Business = Depends(get_business),
+    db: Session = Depends(get_db),
+):
+    stmt = (
+        select(Invoice)
+        .options(selectinload(Invoice.party))
+        .where(Invoice.business_id == business.id, *in_range(Invoice.date, date_from, date_to))
+        .order_by(Invoice.date.desc(), Invoice.id.desc())
+    )
+    if type:
+        stmt = stmt.where(Invoice.type == type)
+    if party_id:
+        stmt = stmt.where(Invoice.party_id == party_id)
+    if q:
+        stmt = stmt.outerjoin(Party).where(Invoice.number.ilike(f"%{q}%") | Party.name.ilike(f"%{q}%"))
+    rows = db.scalars(stmt).all()
+    if status:
+        rows = [r for r in rows if r.status == status]
+    return rows
+
+
+@router.post("", response_model=InvoiceOut, status_code=201)
+def create(data: InvoiceIn, business: Business = Depends(get_business), db: Session = Depends(get_db)):
+    if data.number:
+        if _number_taken(db, business, data.type, data.number):
+            raise HTTPException(409, f"Number {data.number} is already used")
+        number = data.number
+    else:
+        number = _next_number(db, business, data.type)
+
+    inv = Invoice(business_id=business.id, type=data.type, number=number)
+    _fill(db, business, inv, data)
+
+    if data.amount_received and data.type != "estimate":
+        if data.amount_received > inv.total:
+            raise HTTPException(400, "Amount received can't exceed the invoice total")
+        inv.payments.append(
+            Payment(
+                business_id=business.id,
+                direction="in" if data.type == "sale" else "out",
+                party_id=inv.party_id,
+                date=inv.date,
+                amount=data.amount_received,
+                mode=data.payment_mode,
+            )
+        )
+    elif data.type == "sale" and inv.party_id is None:
+        # A cash sale with no party has nobody to chase, so it is settled on the spot.
+        inv.payments.append(
+            Payment(business_id=business.id, direction="in", date=inv.date, amount=inv.total, mode=data.payment_mode)
+        )
+    _refresh_paid(inv)
+
+    db.add(inv)
+    _apply_stock(db, inv, +1)
+    record(db, business, "create", inv)
+    db.commit()
+    return inv
+
+
+@router.get("/{invoice_id}", response_model=InvoiceOut)
+def get(invoice_id: int, business: Business = Depends(get_business), db: Session = Depends(get_db)):
+    return _load(db, business, invoice_id)
+
+
+@router.put("/{invoice_id}", response_model=InvoiceOut)
+def update(
+    invoice_id: int, data: InvoiceUpdate, business: Business = Depends(get_business), db: Session = Depends(get_db)
+):
+    inv = _load(db, business, invoice_id)
+    before = snapshot(inv)
+    if data.number and data.number != inv.number:
+        if _number_taken(db, business, inv.type, data.number, exclude_id=inv.id):
+            raise HTTPException(409, f"Number {data.number} is already used")
+        inv.number = data.number
+
+    _apply_stock(db, inv, -1)
+    _fill(db, business, inv, data)
+    if inv.type == "sale" and inv.party_id is None and len(inv.payments) == 1:
+        # Keep an edited cash sale settled, matching how it was created.
+        inv.payments[0].amount = inv.total
+        _refresh_paid(inv)
+    if inv.total + 0.005 < inv.amount_paid:
+        raise HTTPException(400, "New total is less than the amount already paid. Remove a payment first.")
+    for p in inv.payments:
+        p.party_id = inv.party_id
+    db.flush()
+    _apply_stock(db, inv, +1)
+    record(db, business, "update", inv, before)
+    db.commit()
+    return inv
+
+
+@router.delete("/{invoice_id}", status_code=204)
+def delete(invoice_id: int, business: Business = Depends(get_business), db: Session = Depends(get_db)):
+    inv = _load(db, business, invoice_id)
+    record(db, business, "delete", inv, snapshot(inv))
+    _apply_stock(db, inv, -1)
+    db.delete(inv)
+    db.commit()
+    return Response(status_code=204)
+
+
+@router.post("/{invoice_id}/convert", response_model=InvoiceOut, status_code=201)
+def convert_estimate(invoice_id: int, business: Business = Depends(get_business), db: Session = Depends(get_db)):
+    est = _load(db, business, invoice_id)
+    if est.type != "estimate":
+        raise HTTPException(400, "Only estimates can be converted")
+    if est.converted_to_id:
+        raise HTTPException(409, "This estimate was already converted")
+
+    data = InvoiceIn(
+        type="sale",
+        date=date.today(),
+        party_id=est.party_id,
+        place_of_supply=est.place_of_supply,
+        notes=est.notes,
+        lines=[
+            {k: getattr(line, k) for k in ("item_id", "name", "hsn", "qty", "unit", "rate", "discount_pct", "tax_rate")}
+            for line in est.lines
+        ],
+    )
+    sale = create(data, business, db)
+    before = snapshot(est)
+    est.converted_to_id = sale.id
+    record(db, business, "update", est, before)
+    db.commit()
+    return sale
