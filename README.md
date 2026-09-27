@@ -107,16 +107,25 @@ cd backend && .venv/bin/alembic revision --autogenerate -m "what changed"
 ## Layout
 
 ```
-backend/    FastAPI + SQLAlchemy (SQLite by default)
-  app/models.py         tables
-  app/services/gst.py   invoice arithmetic (mirrored in frontend/src/lib/gst.ts for live preview)
-  app/routers/          one file per resource, all under /api
+backend/    FastAPI + SQLAlchemy (PostgreSQL in production, SQLite locally)
+  app/routers/          HTTP only: parse the request, call a service, commit, shape the response
+  app/services/         the rules. Write services (invoices, payments, expenses, journals, reconcile)
+                        check role + period lock + ownership, write the audit log and flush, and never
+                        commit; the caller commits once, so every action is saved whole or not at all
+  app/models.py         tables          app/schemas.py   request/response shapes
+  migrations/           Alembic, applied on startup under a lock
+  scripts/              copy_database.py (move data between databases)
   seed.py               demo data (python seed.py --reset to rebuild it)
-  tests/                pytest suite: .venv/bin/python -m pytest
-frontend/   React 19 + Vite + Tailwind v4 + React Router
+  tests/                pytest: .venv/bin/python -m pytest (TEST_DATABASE_URL=... for PostgreSQL)
+frontend/   React 19 + Vite + Tailwind v4 + React Router; pages load on demand
   src/pages/            one file per screen
-  src/components/       UI primitives, layout, shared modals
+  src/components/       UI primitives, layout, shared modals, bulk-selection kit
+  src/lib/              API client, auth, formatting, search, GST maths
+.github/workflows/      ci.yml (lint + tests on SQLite and PostgreSQL + frontend build), backup.yml
 ```
+
+Checks before pushing (CI runs the same): `cd backend && ruff check . && ruff format --check . && python -m pytest`
+and `cd frontend && npm run build`.
 
 ## How the numbers work
 
@@ -192,6 +201,11 @@ server would refuse.
 | Team, business settings | yes | view settings | view settings | view settings |
 | Lock/unlock books | yes | no | no | yes |
 
+Bank booking goes through the same checks as the Payments/Expenses screens, so a CA (who can view but
+not change payments and expenses) can book transfers and journals from a statement, but not receipts,
+payments or expenses. To let CAs book those too, give the `ca` role `payments`/`expenses` WRITE in
+`services/permissions.py`.
+
 Requests carry an `X-Business-Id` header, so one login can switch between businesses. Anything dated on or
 before the lock date, and all opening balances, are frozen while locked (HTTP 423).
 
@@ -206,8 +220,23 @@ before the lock date, and all opening balances, are frozen while locked (HTTP 42
 
 ## Configuration
 
-Copy `backend/.env.example` to `backend/.env`. Set a long random `SECRET_KEY` before deploying anywhere
-real. `DATABASE_URL` takes any SQLAlchemy URL, so Postgres works too (install `psycopg`).
+Copy `backend/.env.example` to `backend/.env` for local development. In production (`APP_ENV=production`,
+which the Docker image sets):
+
+| Setting | |
+| --- | --- |
+| `SECRET_KEY` | **Required**, 32+ random characters. The app refuses to start without it. |
+| `DATABASE_URL` | PostgreSQL connection string (Neon, RDS, ...). Without it data lives in the container and is lost. |
+| `SEED_DEMO` | `true` adds the demo business with shared logins. Off by default in production. |
+| `WEB_CONCURRENCY` | Server processes: 1 on SQLite, 2-4 on PostgreSQL. |
+| `FORWARDED_ALLOW_IPS` | The load balancer's address range, so client IPs (used by rate limits) can't be spoofed. |
+| `CORS_ORIGINS` | Only if the frontend is served from a different domain than the API. |
+| `GEMINI_API_KEY` or `GEMINI_BACKEND=vertex` | AI. Use a billed project for real data; Vertex takes a service account (see `.env.example`). |
+| `GSTIN_API_KEY` | GSTIN autofill. |
+
+Limits: 10 failed logins per email or IP per 15 minutes, 10 sign-ups per IP per hour, 60 GSTIN lookups and
+30 statement imports per business per hour, 15 MB statements, 50,000 rows. They're kept in memory per server
+process; with several servers, move them to Redis.
 
 ## Not built yet
 

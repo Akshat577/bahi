@@ -7,7 +7,7 @@ import time
 
 from pydantic import BaseModel
 
-from ..config import GEMINI_API_KEY, GEMINI_MODELS
+from ..config import GEMINI_API_KEY, GEMINI_BACKEND, GEMINI_MODELS, GOOGLE_CLOUD_LOCATION, GOOGLE_CLOUD_PROJECT
 
 log = logging.getLogger(__name__)
 
@@ -17,6 +17,8 @@ class AIError(Exception):
 
 
 def available() -> bool:
+    if GEMINI_BACKEND == "vertex":
+        return bool(GOOGLE_CLOUD_PROJECT)
     return bool(GEMINI_API_KEY)
 
 
@@ -26,6 +28,9 @@ def _client():
     connection when the object is garbage-collected, which breaks a call made on a temporary one."""
     from google import genai  # imported lazily so the app starts even without the SDK configured
 
+    if GEMINI_BACKEND == "vertex":
+        # Service account credentials come from GOOGLE_APPLICATION_CREDENTIALS (or the platform's identity).
+        return genai.Client(vertexai=True, project=GOOGLE_CLOUD_PROJECT, location=GOOGLE_CLOUD_LOCATION)
     return genai.Client(api_key=GEMINI_API_KEY)
 
 
@@ -34,7 +39,7 @@ _unavailable: set[str] = set()
 
 
 def _generate(contents: list, schema, thinking: bool = True):
-    from google.genai import errors, types
+    from google.genai import types
 
     config = types.GenerateContentConfig(
         response_mime_type="application/json",
@@ -53,7 +58,9 @@ def _generate(contents: list, schema, thinking: bool = True):
             return result
         busy = True
     if busy:
-        raise AIError("The AI service is busy right now. Try again in a minute, or upload the CSV/Excel version of the statement.")
+        raise AIError(
+            "The AI service is busy right now. Try again in a minute, or upload the CSV/Excel version of the statement."
+        )
 
 
 RETRY_PAUSES = (0, 10, 30)  # free-tier quotas reset per minute
@@ -77,7 +84,9 @@ def _try_models(client, contents, config):
                 continue
             if e.code in (400, 401, 403) and "key" in (e.message or "").lower():
                 raise AIError("The Gemini API key was rejected. Check GEMINI_API_KEY in backend/.env.") from e
-            raise AIError(f"The AI service returned an error ({e.code}). Try again, or upload the CSV/Excel statement.") from e
+            raise AIError(
+                f"The AI service returned an error ({e.code}). Try again, or upload the CSV/Excel statement."
+            ) from e
         except Exception as e:  # network trouble
             log.warning("Gemini %s failed: %s", model, e)
             raise AIError("Couldn't reach the AI service. Check the internet connection and try again.") from e
@@ -89,10 +98,13 @@ def _try_models(client, contents, config):
             raise AIError("AI returned an unreadable answer. Try again.") from e
     if busy:
         return _BUSY
-    raise AIError(f"None of the configured AI models ({', '.join(GEMINI_MODELS)}) is available for this API key. Set GEMINI_MODEL in backend/.env.")
+    raise AIError(
+        f"None of the configured AI models ({', '.join(GEMINI_MODELS)}) is available for this API key. Set GEMINI_MODEL in backend/.env."
+    )
 
 
 # --- statement extraction ---
+
 
 class _Txn(BaseModel):
     date: str  # YYYY-MM-DD
@@ -126,7 +138,9 @@ def extract_statement(content: bytes, mime_type: str) -> dict:
     from google.genai import types
 
     if not available():
-        raise AIError("Reading PDF statements needs AI. Add GEMINI_API_KEY to backend/.env, or upload the CSV/Excel version of the statement.")
+        raise AIError(
+            "Reading PDF statements needs AI. Add GEMINI_API_KEY to backend/.env, or upload the CSV/Excel version of the statement."
+        )
     if mime_type.startswith("text/"):
         part = EXTRACT_PROMPT + "\n\nStatement:\n" + content.decode("utf-8", "replace")[:200_000]
         result = _generate([part], _Statement)
@@ -136,6 +150,7 @@ def extract_statement(content: bytes, mime_type: str) -> dict:
 
 
 # --- categorisation ---
+
 
 class _Guess(BaseModel):
     line_id: int
@@ -170,13 +185,23 @@ Lines (amount > 0 is money in):
 {lines}"""
 
 
-def categorise(business_name: str, lines: list[dict], parties: list[dict], expenses: list[dict],
-               others: list[dict], money: list[dict]) -> list[dict]:
+def categorise(
+    business_name: str,
+    lines: list[dict],
+    parties: list[dict],
+    expenses: list[dict],
+    others: list[dict],
+    money: list[dict],
+) -> list[dict]:
     if not available() or not lines:
         return []
     prompt = CATEGORISE_PROMPT.format(
-        business=business_name, parties=json.dumps(parties), expenses=json.dumps(expenses),
-        others=json.dumps(others), money=json.dumps(money), lines=json.dumps(lines),
+        business=business_name,
+        parties=json.dumps(parties),
+        expenses=json.dumps(expenses),
+        others=json.dumps(others),
+        money=json.dumps(money),
+        lines=json.dumps(lines),
     )
     result = _generate([prompt], list[_Guess], thinking=False)
     return [g.model_dump() if isinstance(g, BaseModel) else g for g in result]

@@ -7,12 +7,25 @@ from tests.test_api import client  # noqa: F401
 from tests.test_gst import _fix
 
 GSTIN = _fix("27AAACK1234K1Z")  # a valid-format Maharashtra company GSTIN
-PROVIDER_REPLY = {"success": True, "gstin": GSTIN, "data": {
-    "gstin": GSTIN, "legal_name": "KUMAR HARDWARE MART PRIVATE LIMITED", "trade_name": "KUMAR HARDWARE MART",
-    "status": "Active", "taxpayer_type": "Regular", "business_constitution": "Private Limited Company",
-    "registration_date": "2018-04-12", "cancellation_date": None, "state_code": "27",
-    "address": "Shop 4, Lamington Road, Grant Road East, Mumbai", "city": "Mumbai",
-    "address_details": {"pincode": "400007"}, "pincode": "400007"}}
+PROVIDER_REPLY = {
+    "success": True,
+    "gstin": GSTIN,
+    "data": {
+        "gstin": GSTIN,
+        "legal_name": "KUMAR HARDWARE MART PRIVATE LIMITED",
+        "trade_name": "KUMAR HARDWARE MART",
+        "status": "Active",
+        "taxpayer_type": "Regular",
+        "business_constitution": "Private Limited Company",
+        "registration_date": "2018-04-12",
+        "cancellation_date": None,
+        "state_code": "27",
+        "address": "Shop 4, Lamington Road, Grant Road East, Mumbai",
+        "city": "Mumbai",
+        "address_details": {"pincode": "400007"},
+        "pincode": "400007",
+    },
+}
 
 
 def _provider(monkeypatch, status=200, body=PROVIDER_REPLY):
@@ -75,7 +88,9 @@ def test_offline_uses_gstr2b_trade_name(client):
 
     me = _business(client)
     supplier = _fix("29AAACS9999S1Z")
-    client.post("/api/gst/2b/import", files={"file": ("2b.json", json.dumps(_2b(me, supplier)).encode(), "application/json")})
+    client.post(
+        "/api/gst/2b/import", files={"file": ("2b.json", json.dumps(_2b(me, supplier)).encode(), "application/json")}
+    )
     d = client.get(f"/api/gstin/{supplier}").json()
     assert d["source"] == "gstr2b" and d["trade_name"] == "SUPPLIER CO"
 

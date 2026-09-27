@@ -11,8 +11,8 @@ import io
 import re
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
-from html.parser import HTMLParser
 from datetime import date, datetime
+from html.parser import HTMLParser
 
 from . import ai
 from .gst import r2
@@ -43,9 +43,25 @@ class ImportError_(ValueError):
 # --- cell parsing ---
 
 _DATE_FORMATS = [
-    "%d/%m/%Y", "%d/%m/%y", "%d-%m-%Y", "%d-%m-%y", "%d.%m.%Y", "%d.%m.%y",
-    "%d %b %Y", "%d-%b-%Y", "%d-%b-%y", "%d %b %y", "%d/%b/%Y", "%d/%b/%y", "%d %B %Y", "%d-%B-%Y",
-    "%Y-%m-%d", "%Y/%m/%d", "%Y-%m-%d %H:%M:%S", "%d/%m/%Y %H:%M:%S", "%d-%m-%Y %H:%M:%S",
+    "%d/%m/%Y",
+    "%d/%m/%y",
+    "%d-%m-%Y",
+    "%d-%m-%y",
+    "%d.%m.%Y",
+    "%d.%m.%y",
+    "%d %b %Y",
+    "%d-%b-%Y",
+    "%d-%b-%y",
+    "%d %b %y",
+    "%d/%b/%Y",
+    "%d/%b/%y",
+    "%d %B %Y",
+    "%d-%B-%Y",
+    "%Y-%m-%d",
+    "%Y/%m/%d",
+    "%Y-%m-%d %H:%M:%S",
+    "%d/%m/%Y %H:%M:%S",
+    "%d-%m-%Y %H:%M:%S",
 ]
 
 
@@ -93,11 +109,38 @@ def parse_amount(value) -> float | None:
 
 _HEADERS = {
     "date": ["txn date", "transaction date", "tran date", "value date", "date", "posting date", "value dt", "txn dt"],
-    "description": ["narration", "description", "particulars", "transaction details", "remarks", "details",
-                    "transaction remarks", "transaction description"],
-    "reference": ["chq./ref.no.", "chq/ref no", "ref no./cheque no.", "cheque no", "chq no", "ref no",
-                  "reference", "utr", "cheque number", "chq./ref. no."],
-    "debit": ["withdrawal amt.", "withdrawal amount", "withdrawal", "withdrawals", "debit amount", "debit", "dr amount", "dr"],
+    "description": [
+        "narration",
+        "description",
+        "particulars",
+        "transaction details",
+        "remarks",
+        "details",
+        "transaction remarks",
+        "transaction description",
+    ],
+    "reference": [
+        "chq./ref.no.",
+        "chq/ref no",
+        "ref no./cheque no.",
+        "cheque no",
+        "chq no",
+        "ref no",
+        "reference",
+        "utr",
+        "cheque number",
+        "chq./ref. no.",
+    ],
+    "debit": [
+        "withdrawal amt.",
+        "withdrawal amount",
+        "withdrawal",
+        "withdrawals",
+        "debit amount",
+        "debit",
+        "dr amount",
+        "dr",
+    ],
     "credit": ["deposit amt.", "deposit amount", "deposit", "deposits", "credit amount", "credit", "cr amount", "cr"],
     "amount": ["amount", "transaction amount", "amount (inr)", "txn amount"],
     "drcr": ["cr/dr", "dr/cr", "type", "debit/credit", "transaction type"],
@@ -127,8 +170,11 @@ def _table(rows: list[list], source: str) -> Parsed | None:
         if cols is None:
             continue
         out, closing = [], None
-        for raw in rows[i + 1:]:
-            cell = lambda k: raw[cols[k]] if k in cols and cols[k] < len(raw) else None  # noqa: E731
+        for raw in rows[i + 1 :]:
+
+            def cell(k: str, raw=raw, cols=cols):  # bound now: only used within this row
+                return raw[cols[k]] if k in cols and cols[k] < len(raw) else None
+
             d = parse_date(cell("date"))
             if d is None:
                 continue  # blank, separator, "Opening balance" or totals row
@@ -165,19 +211,23 @@ def _pdf_chunks(content: bytes) -> list[bytes]:
     try:
         reader = PdfReader(io.BytesIO(content))
         if reader.is_encrypted and not reader.decrypt(""):
-            raise ImportError_("This PDF is password-protected. Open it with the password, save or print a copy "
-                               "without one, and upload that (or download the Excel/CSV statement instead).")
+            raise ImportError_(
+                "This PDF is password-protected. Open it with the password, save or print a copy "
+                "without one, and upload that (or download the Excel/CSV statement instead)."
+            )
         pages = len(reader.pages)
     except PdfReadError:
         return [content]  # can't split it; let the AI try the file whole
     if pages > MAX_PAGES:
-        raise ImportError_(f"This statement has {pages} pages. Upload up to {MAX_PAGES} pages at a time (e.g. a quarter).")
+        raise ImportError_(
+            f"This statement has {pages} pages. Upload up to {MAX_PAGES} pages at a time (e.g. a quarter)."
+        )
     if pages <= PAGES_PER_CHUNK:
         return [content]
     chunks = []
     for start in range(0, pages, PAGES_PER_CHUNK):
         writer = PdfWriter()
-        for page in reader.pages[start:start + PAGES_PER_CHUNK]:
+        for page in reader.pages[start : start + PAGES_PER_CHUNK]:
             writer.add_page(page)
         buf = io.BytesIO()
         writer.write(buf)
@@ -217,7 +267,9 @@ def check_balances(rows: list[Row], opening: float | None, printed: set[float] |
             elif printed is not None and abs(row.amount) in printed and abs(change) not in printed:
                 pass  # the amount is printed as read; a balance was misread, the books are unaffected
             elif printed is not None and abs(change) in printed and abs(row.amount) not in printed:
-                notes.append(f"Corrected {label}: read as {abs(row.amount):,.2f}, the statement shows {abs(change):,.2f}.")
+                notes.append(
+                    f"Corrected {label}: read as {abs(row.amount):,.2f}, the statement shows {abs(change):,.2f}."
+                )
                 row.amount = change
             else:
                 notes.append(f"Check {label}: amount {row.amount:,.2f}, but the balance changed by {change:,.2f}.")
@@ -235,8 +287,11 @@ def _from_ai(content: bytes, mime: str, source: str) -> Parsed:
         chunks = _pdf_chunks(content)
         with ThreadPoolExecutor(max_workers=2) as pool:  # gentler on rate limits than one call per chunk at once
             parts = list(pool.map(lambda c: ai.extract_statement(c, mime), chunks))
-        data = {"opening_balance": parts[0].get("opening_balance"), "closing_balance": parts[-1].get("closing_balance"),
-                "transactions": [t for p in parts for t in p.get("transactions", [])]}
+        data = {
+            "opening_balance": parts[0].get("opening_balance"),
+            "closing_balance": parts[-1].get("closing_balance"),
+            "transactions": [t for p in parts for t in p.get("transactions", [])],
+        }
     else:
         data = ai.extract_statement(content, mime)
     rows = []
@@ -245,8 +300,15 @@ def _from_ai(content: bytes, mime: str, source: str) -> Parsed:
         amount = (t.get("credit") or 0) - abs(t.get("debit") or 0)
         if d is None or abs(amount) < 0.005:
             continue
-        rows.append(Row(d, (t.get("description") or "(no narration)").strip(), r2(amount),
-                        (t.get("reference") or None), t.get("balance")))
+        rows.append(
+            Row(
+                d,
+                (t.get("description") or "(no narration)").strip(),
+                r2(amount),
+                (t.get("reference") or None),
+                t.get("balance"),
+            )
+        )
     if not rows:
         raise ImportError_("No transactions were found in this file.")
     printed = printed_amounts(content) if mime == "application/pdf" else None
@@ -260,7 +322,7 @@ def _csv(content: bytes) -> Parsed:
         dialect = csv.Sniffer().sniff(text[:5000], delimiters=",;\t|")
     except csv.Error:
         dialect = csv.excel
-    parsed = _table(list(csv.reader(io.StringIO(text), dialect)), "csv")
+    parsed = _table(_capped(csv.reader(io.StringIO(text), dialect)), "csv")
     return parsed or _from_ai(content, "text/csv", "csv")
 
 
@@ -292,6 +354,18 @@ class _HtmlTable(HTMLParser):
             self._cell.append(data)
 
 
+MAX_ROWS = 50_000  # a year of a busy current account is a few thousand; guards against decompression bombs
+
+
+def _capped(rows):
+    out = []
+    for row in rows:
+        out.append(row)
+        if len(out) > MAX_ROWS:
+            raise ImportError_(f"This file has more than {MAX_ROWS:,} rows. Split it into shorter periods.")
+    return out
+
+
 def spreadsheet_rows(content: bytes) -> list[list]:
     """Cells of an Excel export, decided by what the file really is rather than its extension."""
     if content.startswith(b"\xd0\xcf\x11\xe0"):  # old binary .xls (what HDFC and others export)
@@ -301,6 +375,8 @@ def spreadsheet_rows(content: bytes) -> list[list]:
             book = xlrd.open_workbook(file_contents=content)
         except xlrd.XLRDError as e:
             raise ImportError_("This .xls file couldn't be read. Open it in Excel and save as .xlsx or .csv.") from e
+        if sum(sheet.nrows for sheet in book.sheets()) > MAX_ROWS:
+            raise ImportError_(f"This file has more than {MAX_ROWS:,} rows. Split it into shorter periods.")
         rows = []
         for sheet in book.sheets():
             for r in range(sheet.nrows):
@@ -316,17 +392,17 @@ def spreadsheet_rows(content: bytes) -> list[list]:
         from openpyxl import load_workbook
 
         wb = load_workbook(io.BytesIO(content), read_only=True, data_only=True)
-        return [list(r) for ws in wb.worksheets for r in ws.iter_rows(values_only=True)]
+        return _capped(list(r) for ws in wb.worksheets for r in ws.iter_rows(values_only=True))
     text = content.decode("utf-8-sig", "replace")
     if "<table" in text.lower():
         parser = _HtmlTable()
         parser.feed(text)
-        return parser.rows
+        return _capped(parser.rows)
     try:
         dialect = csv.Sniffer().sniff(text[:5000], delimiters=",;\t|")
     except csv.Error:
         dialect = csv.excel
-    return list(csv.reader(io.StringIO(text), dialect))
+    return _capped(csv.reader(io.StringIO(text), dialect))
 
 
 def parse(filename: str, content: bytes) -> Parsed:

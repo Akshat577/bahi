@@ -1,6 +1,5 @@
 import os
 
-import pytest
 from fastapi.testclient import TestClient
 
 from app.main import app
@@ -30,7 +29,9 @@ LINE = [{"name": "x", "qty": 1, "rate": 100}]
 def test_staff_can_bill_but_not_delete_or_see_books(client):
     staff = _member(client, "staff")
     party = staff.post("/api/parties", json={"name": "P"}).json()
-    sale = staff.post("/api/invoices", json={"type": "sale", "date": "2026-03-01", "party_id": party["id"], "lines": LINE})
+    sale = staff.post(
+        "/api/invoices", json={"type": "sale", "date": "2026-03-01", "party_id": party["id"], "lines": LINE}
+    )
     assert sale.status_code == 201
     assert staff.delete(f"/api/invoices/{sale.json()['id']}").status_code == 403
     assert staff.get("/api/reports/pnl").status_code == 403
@@ -52,8 +53,17 @@ def test_ca_reviews_books_and_posts_journals_but_not_invoices(client):
     assert ca.post("/api/invoices", json={"type": "sale", "date": "2026-03-01", "lines": LINE}).status_code == 403
     assert ca.get("/api/invoices").status_code == 200 and ca.get("/api/reports/balance-sheet").status_code == 200
     acc = {a["system_key"]: a for a in ca.get("/api/accounts").json()}
-    r = ca.post("/api/journals", json={"date": "2026-03-01", "narration": "Adj", "lines": [
-        {"account_id": acc["cash"]["id"], "debit": 10}, {"account_id": acc["capital"]["id"], "credit": 10}]})
+    r = ca.post(
+        "/api/journals",
+        json={
+            "date": "2026-03-01",
+            "narration": "Adj",
+            "lines": [
+                {"account_id": acc["cash"]["id"], "debit": 10},
+                {"account_id": acc["capital"]["id"], "credit": 10},
+            ],
+        },
+    )
     assert r.status_code == 201
     assert ca.put("/api/business/lock", json={"lock_date": "2026-03-31"}).json()["lock_date"] == "2026-03-31"
 
@@ -68,8 +78,15 @@ def test_accountant_can_delete_but_not_manage_team(client):
 
 def test_switching_businesses(client):
     other_owner = TestClient(app)
-    tok = other_owner.post("/api/auth/register", json={"name": "O2", "email": f"o2-{os.urandom(3).hex()}@x.com",
-                                                       "password": "secret1", "business_name": "Second"}).json()
+    tok = other_owner.post(
+        "/api/auth/register",
+        json={
+            "name": "O2",
+            "email": f"o2-{os.urandom(3).hex()}@x.com",
+            "password": "secret1",
+            "business_name": "Second",
+        },
+    ).json()
     other_owner.headers["Authorization"] = f"Bearer {tok['access_token']}"
     second_id = other_owner.get("/api/business").json()["id"]
     # The first owner can't reach the second business until invited.
@@ -105,14 +122,24 @@ def test_team_rules(client):
 
 def test_password_change(client):
     email = client.get("/api/auth/me").json()["user"]["email"]
-    assert client.post("/api/auth/password", json={"current_password": "wrong", "new_password": "newpass1"}).status_code == 400
-    assert client.post("/api/auth/password", json={"current_password": "secret1", "new_password": "newpass1"}).status_code == 204
+    assert (
+        client.post("/api/auth/password", json={"current_password": "wrong", "new_password": "newpass1"}).status_code
+        == 400
+    )
+    other_session = _login(email, "secret1")
+    r = client.post("/api/auth/password", json={"current_password": "secret1", "new_password": "newpass1"})
+    assert r.status_code == 200
+    assert other_session.get("/api/auth/me").status_code == 401  # every other session is signed out
+    client.headers["Authorization"] = f"Bearer {r.json()['access_token']}"  # this one continues
+    assert client.get("/api/auth/me").status_code == 200
     _login(email, "newpass1")
 
 
 def test_period_lock(client):
     party = client.post("/api/parties", json={"name": "P"}).json()
-    old = client.post("/api/invoices", json={"type": "sale", "date": "2026-03-10", "party_id": party["id"], "lines": LINE}).json()
+    old = client.post(
+        "/api/invoices", json={"type": "sale", "date": "2026-03-10", "party_id": party["id"], "lines": LINE}
+    ).json()
     client.put("/api/business/lock", json={"lock_date": "2026-03-31"}).raise_for_status()
 
     body = {"type": "sale", "date": "2026-03-15", "party_id": party["id"], "lines": LINE}
@@ -121,12 +148,20 @@ def test_period_lock(client):
     assert client.delete(f"/api/invoices/{old['id']}").status_code == 423
     upd = {"date": "2026-04-02", "party_id": party["id"], "lines": LINE}
     assert client.put(f"/api/invoices/{old['id']}", json=upd).status_code == 423  # can't move out of a locked month
-    assert client.post("/api/payments", json={"direction": "in", "party_id": party["id"], "date": "2026-03-20", "amount": 5}).status_code == 423
+    assert (
+        client.post(
+            "/api/payments", json={"direction": "in", "party_id": party["id"], "date": "2026-03-20", "amount": 5}
+        ).status_code
+        == 423
+    )
     assert client.post("/api/expenses", json={"category": "Rent", "date": "2026-03-20", "amount": 5}).status_code == 423
     assert client.put(f"/api/parties/{party['id']}", json={"name": "P", "opening_balance": 50}).status_code == 423
     assert client.put(f"/api/parties/{party['id']}", json={"name": "P renamed"}).status_code == 200
 
     client.put("/api/business/lock", json={"lock_date": None}).raise_for_status()
     assert client.delete(f"/api/invoices/{old['id']}").status_code == 204
-    changes = [e["changes"].get("lock_date") for e in client.get("/api/audit", params={"entity_type": "business"}).json()["items"]]
+    changes = [
+        e["changes"].get("lock_date")
+        for e in client.get("/api/audit", params={"entity_type": "business"}).json()["items"]
+    ]
     assert [None, "2026-03-31"] in changes and ["2026-03-31", None] in changes

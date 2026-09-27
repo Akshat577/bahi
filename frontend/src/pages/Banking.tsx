@@ -139,11 +139,11 @@ export default function Banking() {
           account_name: d.account_id && d.account_id !== NEW ? null : d.account_name.trim() || null,
         };
       });
-      const res = await api<{ booked: number; results: { line_id: number; ok: boolean; error?: string }[] }>("/bank/book", { body: { items } });
+      const res = await api<{ done: number; results: { id: number; ok: boolean; error?: string }[] }>("/bank/book", { body: { items } });
       const failed = res.results.filter((r) => !r.ok);
       setSelected(new Set());
-      setNotice(`Booked ${res.booked} line${res.booked === 1 ? "" : "s"}.`);
-      if (failed.length) setError(failed.map((f) => `Line ${f.line_id}: ${f.error}`).join(" · "));
+      setNotice(`Booked ${res.done} line${res.done === 1 ? "" : "s"}.`);
+      if (failed.length) setError(failed.map((f) => `Line ${f.id}: ${f.error}`).join(" · "));
     });
 
   const onFile = (file: File | undefined) => {
@@ -250,11 +250,11 @@ export default function Banking() {
                   onBulk={(action) => {
                     if (action === "undo" && tab === "booked" && !confirm(`Undo ${selected.size} lines? The entries created from them will be deleted.`)) return;
                     run(async () => {
-                      const res = await api<{ done: number; results: { line_id: number; ok: boolean; error?: string }[] }>("/bank/lines/bulk", { body: { action, line_ids: [...selected] } });
+                      const res = await api<{ done: number; results: { id: number; ok: boolean; error?: string }[] }>("/bank/lines/bulk", { body: { action, line_ids: [...selected] } });
                       setSelected(new Set());
                       setNotice(`${action === "ignore" ? "Ignored" : "Undid"} ${res.done} line${res.done === 1 ? "" : "s"}.`);
                       const failed = res.results.filter((r) => !r.ok);
-                      if (failed.length) setError(failed.map((f) => `Line ${f.line_id}: ${f.error}`).join(" · "));
+                      if (failed.length) setError(failed.map((f) => `Line ${f.id}: ${f.error}`).join(" · "));
                     });
                   }}
                   onClear={() => setSelected(new Set())}

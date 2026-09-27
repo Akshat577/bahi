@@ -37,7 +37,7 @@ def copy(src_url: str, dst_url: str) -> bool:
             later = _self_refs(table)
             rows = [dict(r._mapping) for r in s.execute(select(table))]
             for start in range(0, len(rows), BATCH):
-                chunk = [{**r, **{c: None for c in later}} for r in rows[start:start + BATCH]]
+                chunk = [{**r, **{c: None for c in later}} for r in rows[start : start + BATCH]]
                 d.execute(table.insert(), chunk)
             for r in rows:  # now every row exists, so self-references can be set
                 if any(r.get(c) is not None for c in later):
@@ -46,8 +46,12 @@ def copy(src_url: str, dst_url: str) -> bool:
         if dst.dialect.name == "postgresql":  # next new row must not reuse a copied id
             for table in tables:
                 if "id" in table.c and isinstance(table.c.id.type, type(Base.metadata.tables["users"].c.id.type)):
-                    d.execute(text(f"SELECT setval(pg_get_serial_sequence('{table.name}', 'id'), "
-                                   f"COALESCE((SELECT MAX(id) FROM {table.name}), 0) + 1, false)"))
+                    d.execute(
+                        text(
+                            f"SELECT setval(pg_get_serial_sequence('{table.name}', 'id'), "
+                            f"COALESCE((SELECT MAX(id) FROM {table.name}), 0) + 1, false)"
+                        )
+                    )
 
     ok = True
     with src.connect() as s, dst.connect() as d:

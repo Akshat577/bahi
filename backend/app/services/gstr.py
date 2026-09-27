@@ -17,8 +17,20 @@ from .gst import r2, split_tax
 # Inter-state invoices to unregistered buyers above this go in B2CL, not B2CS (₹1 lakh since Aug 2024).
 B2CL_LIMIT = 100_000
 
-UQC = {"PCS": "PCS", "NOS": "NOS", "BOX": "BOX", "KG": "KGS", "GM": "GMS", "LTR": "LTR", "MTR": "MTR",
-       "SQFT": "SQF", "DOZ": "DOZ", "PKT": "PAC", "SET": "SET", "HRS": "OTH"}
+UQC = {
+    "PCS": "PCS",
+    "NOS": "NOS",
+    "BOX": "BOX",
+    "KG": "KGS",
+    "GM": "GMS",
+    "LTR": "LTR",
+    "MTR": "MTR",
+    "SQFT": "SQF",
+    "DOZ": "DOZ",
+    "PKT": "PAC",
+    "SET": "SET",
+    "HRS": "OTH",
+}
 
 _GSTIN = re.compile(r"^\d{2}[A-Z]{5}\d{4}[A-Z][1-9A-Z]Z[0-9A-Z]$")
 _CHARS = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ"
@@ -70,8 +82,12 @@ def gstr1(db: Session, business: Business, year: int, month: int) -> dict:
     docs = db.scalars(
         select(Invoice)
         .options(selectinload(Invoice.lines), selectinload(Invoice.party))
-        .where(Invoice.business_id == business.id, Invoice.type.in_(["sale", "credit_note"]),
-               Invoice.date >= start, Invoice.date < end)
+        .where(
+            Invoice.business_id == business.id,
+            Invoice.type.in_(["sale", "credit_note"]),
+            Invoice.date >= start,
+            Invoice.date < end,
+        )
         .order_by(Invoice.date, Invoice.id)
     ).all()
     home = state_code(business.state)
@@ -81,8 +97,10 @@ def gstr1(db: Session, business: Business, year: int, month: int) -> dict:
     cdnr: dict[str, list] = defaultdict(list)
     b2cl: dict[str, list] = defaultdict(list)
     b2cs: dict[tuple, dict] = defaultdict(lambda: {"txval": 0.0, "iamt": 0.0, "camt": 0.0, "samt": 0.0})
-    hsn = {"b2b": defaultdict(lambda: {"qty": 0.0, "txval": 0.0, "iamt": 0.0, "camt": 0.0, "samt": 0.0}),
-           "b2c": defaultdict(lambda: {"qty": 0.0, "txval": 0.0, "iamt": 0.0, "camt": 0.0, "samt": 0.0})}
+    hsn = {
+        "b2b": defaultdict(lambda: {"qty": 0.0, "txval": 0.0, "iamt": 0.0, "camt": 0.0, "samt": 0.0}),
+        "b2c": defaultdict(lambda: {"qty": 0.0, "txval": 0.0, "iamt": 0.0, "camt": 0.0, "samt": 0.0}),
+    }
 
     for inv in docs:
         gstin = (inv.party.gstin or "").strip().upper() if inv.party else ""
@@ -94,11 +112,30 @@ def gstr1(db: Session, business: Business, year: int, month: int) -> dict:
         items = _rate_items(inv)
 
         if inv.type == "sale" and registered:
-            b2b[gstin].append({"inum": inv.number, "idt": _gst_date(inv.date), "val": inv.total, "pos": pos,
-                               "rchrg": "N", "inv_typ": "R", "itms": items})
+            b2b[gstin].append(
+                {
+                    "inum": inv.number,
+                    "idt": _gst_date(inv.date),
+                    "val": inv.total,
+                    "pos": pos,
+                    "rchrg": "N",
+                    "inv_typ": "R",
+                    "itms": items,
+                }
+            )
         elif inv.type == "credit_note" and registered:
-            cdnr[gstin].append({"ntty": "C", "nt_num": inv.number, "nt_dt": _gst_date(inv.date), "val": inv.total,
-                                "pos": pos, "rchrg": "N", "inv_typ": "R", "itms": items})
+            cdnr[gstin].append(
+                {
+                    "ntty": "C",
+                    "nt_num": inv.number,
+                    "nt_dt": _gst_date(inv.date),
+                    "val": inv.total,
+                    "pos": pos,
+                    "rchrg": "N",
+                    "inv_typ": "R",
+                    "itms": items,
+                }
+            )
         elif inv.type == "sale" and inv.is_interstate and inv.total > B2CL_LIMIT:
             b2cl[pos].append({"inum": inv.number, "idt": _gst_date(inv.date), "val": inv.total, "itms": items})
         else:
@@ -125,27 +162,57 @@ def gstr1(db: Session, business: Business, year: int, month: int) -> dict:
             h["samt"] += sign * s
 
     def hsn_rows(bucket) -> list[dict]:
-        return [{"num": n, "hsn_sc": code, "uqc": uqc, "qty": r2(v["qty"]), "rt": rt, "txval": r2(v["txval"]),
-                 "iamt": r2(v["iamt"]), "camt": r2(v["camt"]), "samt": r2(v["samt"]), "csamt": 0}
-                for n, ((code, uqc, rt), v) in enumerate(sorted(bucket.items()), start=1)]
+        return [
+            {
+                "num": n,
+                "hsn_sc": code,
+                "uqc": uqc,
+                "qty": r2(v["qty"]),
+                "rt": rt,
+                "txval": r2(v["txval"]),
+                "iamt": r2(v["iamt"]),
+                "camt": r2(v["camt"]),
+                "samt": r2(v["samt"]),
+                "csamt": 0,
+            }
+            for n, ((code, uqc, rt), v) in enumerate(sorted(bucket.items()), start=1)
+        ]
 
     def series(kind: str) -> list[dict]:
         nums = [i.number for i in docs if i.type == kind]
-        return [{"num": 1, "from": nums[0], "to": nums[-1], "totnum": len(nums), "cancel": 0, "net_issue": len(nums)}] if nums else []
+        return (
+            [{"num": 1, "from": nums[0], "to": nums[-1], "totnum": len(nums), "cancel": 0, "net_issue": len(nums)}]
+            if nums
+            else []
+        )
 
-    doc_det = [d for d in (
-        {"doc_num": 1, "doc_typ": "Invoices for outward supply", "docs": series("sale")},
-        {"doc_num": 5, "doc_typ": "Credit Note", "docs": series("credit_note")},
-    ) if d["docs"]]
+    doc_det = [
+        d
+        for d in (
+            {"doc_num": 1, "doc_typ": "Invoices for outward supply", "docs": series("sale")},
+            {"doc_num": 5, "doc_typ": "Credit Note", "docs": series("credit_note")},
+        )
+        if d["docs"]
+    ]
 
     payload = {
         "gstin": business.gstin,
         "fp": f"{month:02d}{year}",
         "b2b": [{"ctin": k, "inv": v} for k, v in sorted(b2b.items())],
         "b2cl": [{"pos": k, "inv": v} for k, v in sorted(b2cl.items())],
-        "b2cs": [{"sply_ty": t, "pos": p, "typ": "OE", "rt": rt, "txval": r2(v["txval"]),
-                  **({"iamt": r2(v["iamt"])} if t == "INTER" else {"camt": r2(v["camt"]), "samt": r2(v["samt"])}), "csamt": 0}
-                 for (t, p, rt), v in sorted(b2cs.items()) if abs(v["txval"]) >= 0.005],
+        "b2cs": [
+            {
+                "sply_ty": t,
+                "pos": p,
+                "typ": "OE",
+                "rt": rt,
+                "txval": r2(v["txval"]),
+                **({"iamt": r2(v["iamt"])} if t == "INTER" else {"camt": r2(v["camt"]), "samt": r2(v["samt"])}),
+                "csamt": 0,
+            }
+            for (t, p, rt), v in sorted(b2cs.items())
+            if abs(v["txval"]) >= 0.005
+        ],
         "cdnr": [{"ctin": k, "nt": v} for k, v in sorted(cdnr.items())],
         "hsn": {"hsn_b2b": hsn_rows(hsn["b2b"]), "hsn_b2c": hsn_rows(hsn["b2c"])},
         "doc_issue": {"doc_det": doc_det},
@@ -166,15 +233,25 @@ def gstr1(db: Session, business: Business, year: int, month: int) -> dict:
     summary = {
         "b2b": total([i for c in payload["b2b"] for i in c["inv"]]),
         "b2cl": total([i for c in payload["b2cl"] for i in c["inv"]]),
-        "b2cs": {"count": len(b2cs_rows), "value": None, "taxable": r2(sum(r["txval"] for r in b2cs_rows)),
-                 "tax": r2(sum(r.get("iamt", 0) + r.get("camt", 0) + r.get("samt", 0) for r in b2cs_rows))},
+        "b2cs": {
+            "count": len(b2cs_rows),
+            "value": None,
+            "taxable": r2(sum(r["txval"] for r in b2cs_rows)),
+            "tax": r2(sum(r.get("iamt", 0) + r.get("camt", 0) + r.get("samt", 0) for r in b2cs_rows)),
+        },
         "cdnr": total([n for c in payload["cdnr"] for n in c["nt"]]),
     }
-    return {"period": payload["fp"], "summary": summary, "warnings": sorted(set(warnings)),
-            "ready": bool(business.gstin), "json": payload}
+    return {
+        "period": payload["fp"],
+        "summary": summary,
+        "warnings": sorted(set(warnings)),
+        "ready": bool(business.gstin),
+        "json": payload,
+    }
 
 
 # --- GSTR-2B ---
+
 
 def norm_number(number: str | None) -> str:
     """'INV/0012' and 'inv-12' are the same bill: keep letters and digits, drop leading zeros."""
@@ -218,18 +295,36 @@ def parse_2b(data: dict) -> tuple[str, str, list[dict]]:
     for supplier in docdata.get("b2b", []) or []:
         ctin, name = supplier.get("ctin"), supplier.get("trdnm")
         for inv in supplier.get("inv", []) or []:
-            docs.append({"kind": "invoice", "ctin": ctin, "trade_name": name, "number": inv.get("inum"),
-                         "date": _iso(inv.get("dt") or inv.get("idt")), "value": inv.get("val"),
-                         "itc_available": inv.get("itcavl", "Y") != "N", "reason": inv.get("rsn") or None,
-                         **_amounts(inv.get("items") or inv.get("itms"))})
-    for supplier in (docdata.get("cdnr") or docdata.get("cdn") or []):
+            docs.append(
+                {
+                    "kind": "invoice",
+                    "ctin": ctin,
+                    "trade_name": name,
+                    "number": inv.get("inum"),
+                    "date": _iso(inv.get("dt") or inv.get("idt")),
+                    "value": inv.get("val"),
+                    "itc_available": inv.get("itcavl", "Y") != "N",
+                    "reason": inv.get("rsn") or None,
+                    **_amounts(inv.get("items") or inv.get("itms")),
+                }
+            )
+    for supplier in docdata.get("cdnr") or docdata.get("cdn") or []:
         ctin, name = supplier.get("ctin"), supplier.get("trdnm")
         for nt in supplier.get("nt", []) or []:
             typ = nt.get("typ") or nt.get("ntty")
-            docs.append({"kind": "credit_note" if typ == "C" else "debit_note", "ctin": ctin, "trade_name": name,
-                         "number": nt.get("ntnum") or nt.get("nt_num"), "date": _iso(nt.get("dt") or nt.get("nt_dt")),
-                         "value": nt.get("val"), "itc_available": nt.get("itcavl", "Y") != "N", "reason": nt.get("rsn") or None,
-                         **_amounts(nt.get("items") or nt.get("itms"))})
+            docs.append(
+                {
+                    "kind": "credit_note" if typ == "C" else "debit_note",
+                    "ctin": ctin,
+                    "trade_name": name,
+                    "number": nt.get("ntnum") or nt.get("nt_num"),
+                    "date": _iso(nt.get("dt") or nt.get("nt_dt")),
+                    "value": nt.get("val"),
+                    "itc_available": nt.get("itcavl", "Y") != "N",
+                    "reason": nt.get("rsn") or None,
+                    **_amounts(nt.get("items") or nt.get("itms")),
+                }
+            )
     for d in docs:
         d["key"] = f"{d['kind']}:{d['ctin']}:{norm_number(d['number'])}"
         d["tax"] = r2(d["igst"] + d["cgst"] + d["sgst"])
@@ -239,9 +334,15 @@ def parse_2b(data: dict) -> tuple[str, str, list[dict]]:
 def reconcile_2b(db: Session, business: Business, period: str, docs: list[dict]) -> dict:
     """Compare supplier documents in 2B with purchase bills (and debit notes) in the books."""
     books = db.scalars(
-        select(Invoice).options(selectinload(Invoice.party))
+        select(Invoice)
+        .options(selectinload(Invoice.party))
         .join(Party, Invoice.party_id == Party.id)
-        .where(Invoice.business_id == business.id, Invoice.type.in_(["purchase", "debit_note"]), Party.gstin.is_not(None), Party.gstin != "")
+        .where(
+            Invoice.business_id == business.id,
+            Invoice.type.in_(["purchase", "debit_note"]),
+            Party.gstin.is_not(None),
+            Party.gstin != "",
+        )
     ).all()
     by_key: dict[tuple, list[Invoice]] = defaultdict(list)
     for inv in books:
@@ -259,12 +360,21 @@ def reconcile_2b(db: Session, business: Business, period: str, docs: list[dict])
             # Our debit note and the supplier's credit note carry different numbers: match on amount.
             match = next((i for i in pool if abs(i.subtotal - d["taxable"]) <= 1), None)
         if match is not None:
-            diffs = {k: [getattr(match, a), d[k]] for k, a in (("taxable", "subtotal"), ("tax", "tax_total"))
-                     if abs(getattr(match, a) - d[k]) > 1}
+            diffs = {
+                k: [getattr(match, a), d[k]]
+                for k, a in (("taxable", "subtotal"), ("tax", "tax_total"))
+                if abs(getattr(match, a) - d[k]) > 1
+            }
             row.update(status="mismatch" if diffs else "matched", differences=diffs)
         else:
-            near = [i for i in pool if abs(i.subtotal - d["taxable"]) <= 1 and abs(i.tax_total - d["tax"]) <= 1
-                    and d["date"] and abs((i.date - date.fromisoformat(d["date"])).days) <= 10]
+            near = [
+                i
+                for i in pool
+                if abs(i.subtotal - d["taxable"]) <= 1
+                and abs(i.tax_total - d["tax"]) <= 1
+                and d["date"]
+                and abs((i.date - date.fromisoformat(d["date"])).days) <= 10
+            ]
             if len(near) == 1:
                 match = near[0]
                 row["status"] = "probable"
@@ -280,9 +390,18 @@ def reconcile_2b(db: Session, business: Business, period: str, docs: list[dict])
         start, end = date(year, month, 1), date(year + (month == 12), month % 12 + 1, 1)
         for inv in books:
             if inv.id not in used and inv.type == "purchase" and start <= inv.date < end:
-                missing_in_2b.append({"invoice_id": inv.id, "number": inv.number, "date": inv.date.isoformat(),
-                                      "ctin": inv.party.gstin, "trade_name": inv.party.name, "taxable": inv.subtotal,
-                                      "tax": inv.tax_total, "value": inv.total})
+                missing_in_2b.append(
+                    {
+                        "invoice_id": inv.id,
+                        "number": inv.number,
+                        "date": inv.date.isoformat(),
+                        "ctin": inv.party.gstin,
+                        "trade_name": inv.party.name,
+                        "taxable": inv.subtotal,
+                        "tax": inv.tax_total,
+                        "value": inv.total,
+                    }
+                )
 
     def itc(rs) -> float:
         return r2(sum((-1 if r["kind"] == "credit_note" else 1) * r["tax"] for r in rs if r.get("itc_available", True)))
@@ -291,7 +410,9 @@ def reconcile_2b(db: Session, business: Business, period: str, docs: list[dict])
     for r in rows:
         counts[r["status"]] += 1
     return {
-        "period": period, "rows": rows, "missing_in_2b": missing_in_2b,
+        "period": period,
+        "rows": rows,
+        "missing_in_2b": missing_in_2b,
         "counts": {**counts, "missing_in_2b": len(missing_in_2b)},
         "itc_2b": itc(rows),
         "itc_matched": itc([r for r in rows if r["status"] == "matched"]),

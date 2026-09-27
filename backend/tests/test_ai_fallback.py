@@ -13,7 +13,11 @@ def _fake(outcomes: dict, calls: list):
     class Models:
         def generate_content(self, model, contents, config):
             calls.append(model)
-            code, message = outcomes.get(model, (None, None)) if isinstance(outcomes.get(model), tuple) else (outcomes.get(model), f"{model} says {outcomes.get(model)}")
+            code, message = (
+                outcomes.get(model, (None, None))
+                if isinstance(outcomes.get(model), tuple)
+                else (outcomes.get(model), f"{model} says {outcomes.get(model)}")
+            )
             if code:
                 raise errors.APIError(code, {"error": {"code": code, "message": message}})
             return _Resp()

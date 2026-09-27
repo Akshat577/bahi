@@ -52,62 +52,63 @@ export function setBusinessId(id: number | null) {
 
 type Query = Record<string, string | number | null | undefined>;
 
-export async function api<T>(
-  path: string,
-  opts: { method?: string; body?: unknown; query?: Query } = {},
-): Promise<T> {
-  const url = new URL(BASE + path, window.location.origin);
-  for (const [k, v] of Object.entries(opts.query ?? {})) {
-    if (v !== undefined && v !== null && v !== "") url.searchParams.set(k, String(v));
-  }
+/** Login and business headers every request carries. */
+function authHeaders(): Record<string, string> {
   const headers: Record<string, string> = {};
-  if (opts.body !== undefined) headers["Content-Type"] = "application/json";
   const token = getToken();
   if (token) headers.Authorization = `Bearer ${token}`;
   const businessId = getBusinessId();
   if (businessId) headers["X-Business-Id"] = businessId;
+  return headers;
+}
 
-  const res = await fetch(url, {
+function buildUrl(path: string, query: Query = {}) {
+  const url = new URL(BASE + path, window.location.origin);
+  for (const [k, v] of Object.entries(query)) {
+    if (v !== undefined && v !== null && v !== "") url.searchParams.set(k, String(v));
+  }
+  return url;
+}
+
+/** Turns a failed response into an ApiError; a revoked or expired session goes back to the login page. */
+async function failure(res: Response, fallback: string): Promise<never> {
+  if (res.status === 401 && getToken()) {
+    setToken(null);
+    window.location.assign("/login");
+  }
+  let message = `${fallback} (${res.status})`;
+  try {
+    const data = await res.json();
+    if (typeof data.detail === "string") message = data.detail;
+    else if (Array.isArray(data.detail))
+      message = data.detail
+        .map((d: { loc?: unknown[]; msg: string }) => `${d.loc?.slice(1).join(".") ?? ""}: ${d.msg}`)
+        .join("; ");
+  } catch {
+    /* non-JSON error body */
+  }
+  throw new ApiError(res.status, message);
+}
+
+export async function api<T>(
+  path: string,
+  opts: { method?: string; body?: unknown; query?: Query } = {},
+): Promise<T> {
+  const headers = authHeaders();
+  if (opts.body !== undefined) headers["Content-Type"] = "application/json";
+  const res = await fetch(buildUrl(path, opts.query), {
     method: opts.method ?? (opts.body !== undefined ? "POST" : "GET"),
     headers,
     body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
   });
-
-  if (res.status === 401 && token) {
-    setToken(null);
-    window.location.assign("/login");
-  }
-  if (!res.ok) {
-    let message = `Request failed (${res.status})`;
-    try {
-      const data = await res.json();
-      if (typeof data.detail === "string") message = data.detail;
-      else if (Array.isArray(data.detail))
-        message = data.detail
-          .map((d: { loc?: unknown[]; msg: string }) => `${d.loc?.slice(1).join(".") ?? ""}: ${d.msg}`)
-          .join("; ");
-    } catch {
-      /* non-JSON error body */
-    }
-    throw new ApiError(res.status, message);
-  }
+  if (!res.ok) await failure(res, "Request failed");
   return res.status === 204 ? (undefined as T) : res.json();
 }
 
 /** Download an authenticated file (a plain link can't carry the auth header). */
 export async function downloadFile(path: string, query: Query, filename: string) {
-  const url = new URL(BASE + path, window.location.origin);
-  for (const [k, v] of Object.entries(query)) if (v != null && v !== "") url.searchParams.set(k, String(v));
-  const headers: Record<string, string> = {};
-  const token = getToken();
-  if (token) headers.Authorization = `Bearer ${token}`;
-  const businessId = getBusinessId();
-  if (businessId) headers["X-Business-Id"] = businessId;
-  const res = await fetch(url, { headers });
-  if (!res.ok) {
-    const data = await res.json().catch(() => ({}));
-    throw new ApiError(res.status, typeof data.detail === "string" ? data.detail : `Download failed (${res.status})`);
-  }
+  const res = await fetch(buildUrl(path, query), { headers: authHeaders() });
+  if (!res.ok) await failure(res, "Download failed");
   const a = document.createElement("a");
   a.href = URL.createObjectURL(await res.blob());
   a.download = filename;
@@ -120,13 +121,7 @@ export async function uploadFile<T>(path: string, file: File, fields: Record<str
   const form = new FormData();
   for (const [k, v] of Object.entries(fields)) form.append(k, v);
   form.append("file", file);
-  const headers: Record<string, string> = {};
-  const token = getToken();
-  if (token) headers.Authorization = `Bearer ${token}`;
-  const businessId = getBusinessId();
-  if (businessId) headers["X-Business-Id"] = businessId;
-  const res = await fetch(BASE + path, { method: "POST", headers, body: form });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new ApiError(res.status, typeof data.detail === "string" ? data.detail : `Upload failed (${res.status})`);
-  return data as T;
+  const res = await fetch(buildUrl(path), { method: "POST", headers: authHeaders(), body: form });
+  if (!res.ok) await failure(res, "Upload failed");
+  return res.json() as Promise<T>;
 }

@@ -1,28 +1,30 @@
 import { ShieldOff } from "lucide-react";
-import type { ReactNode } from "react";
+import { lazy, Suspense, type ReactNode } from "react";
 import { Navigate, Route, Routes, useLocation } from "react-router-dom";
 import Layout from "./components/Layout";
-import Accounts from "./pages/Accounts";
-import AuditLog from "./pages/AuditLog";
-import Gst from "./pages/Gst";
-import Banking from "./pages/Banking";
-import Team from "./pages/Team";
 import { Spinner } from "./components/ui";
 import { useAuth } from "./lib/auth";
 import type { Area } from "./lib/types";
-import { AuthPage } from "./pages/Auth";
-import Dashboard from "./pages/Dashboard";
-import Expenses from "./pages/Expenses";
-import InvoiceForm from "./pages/InvoiceForm";
-import InvoiceList from "./pages/InvoiceList";
-import InvoiceView from "./pages/InvoiceView";
-import Items from "./pages/Items";
 import Landing from "./pages/Landing";
-import Parties from "./pages/Parties";
-import PartyDetail from "./pages/PartyDetail";
-import Payments from "./pages/Payments";
-import Reports from "./pages/Reports";
-import SettingsPage from "./pages/Settings";
+
+// Each page's code is downloaded when it's first opened, so the landing page and login load fast.
+const Accounts = lazy(() => import("./pages/Accounts"));
+const AuditLog = lazy(() => import("./pages/AuditLog"));
+const Gst = lazy(() => import("./pages/Gst"));
+const Banking = lazy(() => import("./pages/Banking"));
+const Team = lazy(() => import("./pages/Team"));
+const AuthPage = lazy(() => import("./pages/Auth").then((m) => ({ default: m.AuthPage })));
+const Dashboard = lazy(() => import("./pages/Dashboard"));
+const Expenses = lazy(() => import("./pages/Expenses"));
+const InvoiceForm = lazy(() => import("./pages/InvoiceForm"));
+const InvoiceList = lazy(() => import("./pages/InvoiceList"));
+const InvoiceView = lazy(() => import("./pages/InvoiceView"));
+const Items = lazy(() => import("./pages/Items"));
+const Parties = lazy(() => import("./pages/Parties"));
+const PartyDetail = lazy(() => import("./pages/PartyDetail"));
+const Payments = lazy(() => import("./pages/Payments"));
+const Reports = lazy(() => import("./pages/Reports"));
+const SettingsPage = lazy(() => import("./pages/Settings"));
 
 /** Pages a role can't use show a clear message rather than a page of failed requests. */
 function RequireArea({ area, children }: { area: Area; children: ReactNode }) {
@@ -47,6 +49,7 @@ function RequireAuth({ children }: { children: ReactNode }) {
 
 export default function App() {
   return (
+    <Suspense fallback={<Spinner />}>
     <Routes>
       <Route path="/" element={<Landing />} />
       <Route path="/login" element={<AuthPage mode="login" />} />
@@ -80,5 +83,6 @@ export default function App() {
       </Route>
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
+    </Suspense>
   );
 }

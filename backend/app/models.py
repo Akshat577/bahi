@@ -1,4 +1,4 @@
-from datetime import date, datetime, timezone
+from datetime import UTC, date, datetime
 
 from sqlalchemy import JSON, ForeignKey, Index, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
@@ -7,7 +7,7 @@ from .db import Base
 
 
 def utcnow() -> datetime:
-    return datetime.now(timezone.utc)
+    return datetime.now(UTC)
 
 
 class User(Base):
@@ -17,6 +17,8 @@ class User(Base):
     name: Mapped[str] = mapped_column(String(100))
     email: Mapped[str] = mapped_column(String(255), unique=True, index=True)
     password_hash: Mapped[str] = mapped_column(String(255))
+    # Bumped on password change; tokens carry it, so older tokens stop working.
+    token_version: Mapped[int] = mapped_column(default=0, server_default="0")
     created_at: Mapped[datetime] = mapped_column(default=utcnow)
 
     business: Mapped["Business"] = relationship(back_populates="owner", uselist=False, cascade="all, delete-orphan")
@@ -95,7 +97,10 @@ class Invoice(Base):
     """
 
     __tablename__ = "invoices"
-    __table_args__ = (UniqueConstraint("business_id", "type", "number"),)
+    __table_args__ = (
+        UniqueConstraint("business_id", "type", "number"),
+        Index("ix_invoices_business_date", "business_id", "date"),
+    )
 
     id: Mapped[int] = mapped_column(primary_key=True)
     business_id: Mapped[int] = mapped_column(ForeignKey("businesses.id", ondelete="CASCADE"), index=True)
@@ -116,7 +121,7 @@ class Invoice(Base):
     total: Mapped[float] = mapped_column(default=0)
     amount_paid: Mapped[float] = mapped_column(default=0)
     notes: Mapped[str | None] = mapped_column(Text)
-    converted_to_id: Mapped[int | None] = mapped_column(ForeignKey("invoices.id", ondelete="SET NULL"))
+    converted_to_id: Mapped[int | None] = mapped_column(ForeignKey("invoices.id", ondelete="SET NULL"), index=True)
     # For credit/debit notes: the sale or purchase being returned against.
     against_invoice_id: Mapped[int | None] = mapped_column(ForeignKey("invoices.id", ondelete="SET NULL"), index=True)
     created_at: Mapped[datetime] = mapped_column(default=utcnow)
@@ -174,7 +179,7 @@ class InvoiceLine(Base):
 
     id: Mapped[int] = mapped_column(primary_key=True)
     invoice_id: Mapped[int] = mapped_column(ForeignKey("invoices.id", ondelete="CASCADE"), index=True)
-    item_id: Mapped[int | None] = mapped_column(ForeignKey("items.id", ondelete="SET NULL"))
+    item_id: Mapped[int | None] = mapped_column(ForeignKey("items.id", ondelete="SET NULL"), index=True)
     name: Mapped[str] = mapped_column(String(200))
     hsn: Mapped[str | None] = mapped_column(String(20))
     qty: Mapped[float]
@@ -191,6 +196,7 @@ class InvoiceLine(Base):
 
 class Payment(Base):
     __tablename__ = "payments"
+    __table_args__ = (Index("ix_payments_business_date", "business_id", "date"),)
 
     id: Mapped[int] = mapped_column(primary_key=True)
     business_id: Mapped[int] = mapped_column(ForeignKey("businesses.id", ondelete="CASCADE"), index=True)
@@ -225,6 +231,7 @@ class Payment(Base):
 
 class Expense(Base):
     __tablename__ = "expenses"
+    __table_args__ = (Index("ix_expenses_business_date", "business_id", "date"),)
 
     id: Mapped[int] = mapped_column(primary_key=True)
     business_id: Mapped[int] = mapped_column(ForeignKey("businesses.id", ondelete="CASCADE"), index=True)
@@ -289,7 +296,10 @@ class JournalEntry(Base):
     """A manual journal voucher. Sales, purchases, payments and expenses post automatically and aren't stored here."""
 
     __tablename__ = "journal_entries"
-    __table_args__ = (Index("ix_journal_entries_business_date", "business_id", "date"),)
+    __table_args__ = (
+        Index("ix_journal_entries_business_date", "business_id", "date"),
+        Index("uq_journal_entries_business_number", "business_id", "number", unique=True),
+    )
 
     id: Mapped[int] = mapped_column(primary_key=True)
     business_id: Mapped[int] = mapped_column(ForeignKey("businesses.id", ondelete="CASCADE"), index=True)
@@ -374,7 +384,10 @@ class BankLine(Base):
     """
 
     __tablename__ = "bank_lines"
-    __table_args__ = (UniqueConstraint("account_id", "fingerprint"),)
+    __table_args__ = (
+        UniqueConstraint("account_id", "fingerprint"),
+        Index("ix_bank_lines_match", "business_id", "match_type", "match_id"),
+    )
 
     id: Mapped[int] = mapped_column(primary_key=True)
     business_id: Mapped[int] = mapped_column(ForeignKey("businesses.id", ondelete="CASCADE"), index=True)

@@ -9,8 +9,8 @@ from ..db import get_db
 from ..models import Business, Item
 from ..schemas import ItemIn, ItemOut
 from ..security import get_business
-from ..services.permissions import FULL, ensure_open, ensure_opening_editable, guard, require
 from ..services.audit import record, snapshot
+from ..services.permissions import FULL, guard, require
 from .common import owned, run_bulk
 
 router = APIRouter(prefix="/items", dependencies=[guard("masters")], tags=["items"])
@@ -69,7 +69,11 @@ def bulk(data: ItemBulkIn, business: Business = Depends(get_business), db: Sessi
     if data.action == "delete":
         require(business, "masters", FULL)
         return run_bulk(db, data.ids, lambda i: delete(i, business, db))
-    changes = {k: v for k, v in (("tax_rate", data.tax_rate), ("unit", data.unit), ("track_stock", data.track_stock)) if v is not None}
+    changes = {
+        k: v
+        for k, v in (("tax_rate", data.tax_rate), ("unit", data.unit), ("track_stock", data.track_stock))
+        if v is not None
+    }
     if not changes:
         raise HTTPException(400, "Choose a new GST rate, unit or stock setting")
 

@@ -1,6 +1,10 @@
-# Nightly database backup, kept as a private artifact of this repo for 30 days (free on GitHub).
-# Setup: repo Settings → Secrets and variables → Actions → New secret DATABASE_URL (the Neon connection string).
-# Restore: download the artifact, then  pg_restore --no-owner --clean -d "$DATABASE_URL" bahi.dump
+# Nightly database backup, encrypted, kept as a private artifact of this repo for 30 days (free on GitHub).
+# Setup: repo Settings → Secrets and variables → Actions → add two secrets:
+#   DATABASE_URL        the Neon connection string
+#   BACKUP_PASSPHRASE   a long random passphrase. Store it somewhere safe too: without it a backup can't be read.
+# Restore: download the artifact, then
+#   gpg --batch --passphrase "$BACKUP_PASSPHRASE" -d bahi.dump.gpg > bahi.dump
+#   pg_restore --no-owner --clean -d "$DATABASE_URL" bahi.dump
 name: Database backup
 
 on:
@@ -13,15 +17,20 @@ jobs:
     runs-on: ubuntu-latest
     container: postgres:17   # pg_dump must be at least the server's version
     steps:
-      - name: Dump
+      - name: Dump and encrypt
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          BACKUP_PASSPHRASE: ${{ secrets.BACKUP_PASSPHRASE }}
         run: |
           test -n "$DATABASE_URL" || { echo "Add the DATABASE_URL secret first"; exit 1; }
+          test -n "$BACKUP_PASSPHRASE" || { echo "Add the BACKUP_PASSPHRASE secret first: backups are never stored unencrypted"; exit 1; }
+          apt-get update -qq && apt-get install -y -qq gnupg > /dev/null
           pg_dump --format=custom --no-owner --file=bahi.dump "$DATABASE_URL"
-          ls -lh bahi.dump
+          gpg --batch --yes --pinentry-mode loopback --passphrase "$BACKUP_PASSPHRASE" --symmetric --cipher-algo AES256 -o bahi.dump.gpg bahi.dump
+          rm bahi.dump
+          ls -lh bahi.dump.gpg
       - uses: actions/upload-artifact@v4
         with:
           name: bahi-db-${{ github.run_number }}
-          path: bahi.dump
+          path: bahi.dump.gpg
           retention-days: 30

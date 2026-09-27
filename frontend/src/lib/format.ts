@@ -58,10 +58,18 @@ export function amountInWords(amount: number) {
   return `${words} Rupees${paise ? ` and ${belowHundred(paise)} Paise` : ""} Only`;
 }
 
+/**
+ * Text starting with = + - @ (or a tab/CR) is run as a formula by Excel and Sheets. Bank narrations come from
+ * outsiders (anyone can put text in a UPI remark), so such cells get a leading apostrophe. Numbers are untouched.
+ */
+function csvCell(c: string | number | null | undefined) {
+  let text = String(c ?? "");
+  if (typeof c === "string" && /^[=+\-@\t\r]/.test(text)) text = `'${text}`;
+  return `"${text.replace(/"/g, '""')}"`;
+}
+
 export function toCsv(rows: (string | number | null | undefined)[][]) {
-  return rows
-    .map((r) => r.map((c) => `"${String(c ?? "").replace(/"/g, '""')}"`).join(","))
-    .join("\n");
+  return rows.map((r) => r.map(csvCell).join(",")).join("\n");
 }
 
 export function downloadCsv(filename: string, rows: (string | number | null | undefined)[][]) {

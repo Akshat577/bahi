@@ -14,7 +14,7 @@ services:
       - key: DATABASE_URL
         sync: false           # PostgreSQL connection string, e.g. from Neon. Without it, data is lost on every restart
       - key: SEED_DEMO
-        value: "true"         # set to "false" to keep the demo business out of a real database
+        value: "false"        # "true" adds the demo business with shared logins: fine for a demo, not with real data
       - key: SECRET_KEY
         generateValue: true   # random, created by Render once
       - key: GEMINI_API_KEY

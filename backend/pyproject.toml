@@ -1,0 +1,20 @@
+[tool.ruff]
+line-length = 120
+target-version = "py313"
+extend-exclude = ["migrations/versions"]
+
+[tool.ruff.lint]
+# pyflakes, pycodestyle errors, import sorting, bugbear, modern syntax
+select = ["F", "E", "I", "B", "UP"]
+ignore = [
+    "E501",  # long lines are handled by the formatter where it can; some SQL/strings read better long
+    "E741",  # `l` as a short loop name over lines is used deliberately in the accounting code
+    "B008",  # FastAPI's Depends(...) in defaults is the framework's idiom
+    "B904",  # re-raising HTTPException inside except is intentional
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["E731", "F811"]  # small lambdas; the shared `client` fixture is imported, then taken as a parameter
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

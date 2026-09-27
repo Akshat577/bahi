@@ -3,17 +3,8 @@ from datetime import date
 from fastapi import HTTPException
 from sqlalchemy.orm import Session
 
-from ..models import Business
-
-
-def owned(db: Session, model, obj_id: int | None, business: Business, label: str | None = None):
-    """Fetch a row that belongs to this business, or 404. Returns None when obj_id is None."""
-    if obj_id is None:
-        return None
-    obj = db.get(model, obj_id)
-    if obj is None or obj.business_id != business.id:
-        raise HTTPException(404, f"{label or model.__name__} not found")
-    return obj
+from ..models import Business  # noqa: F401
+from ..services.ownership import owned  # noqa: F401  (re-exported for routers)
 
 
 def in_range(column, date_from: date | None, date_to: date | None):
@@ -26,13 +17,16 @@ def in_range(column, date_from: date | None, date_to: date | None):
 
 
 def run_bulk(db: Session, ids: list[int], action) -> dict:
-    """Apply `action(id)` to each id. Each succeeds or fails on its own; failures come back with the reason."""
+    """Apply `action(id)` to each id, saving each one on its own: an item either fully happens or not at all,
+    and one failure doesn't stop the rest. Failures come back with the reason."""
     from pydantic import ValidationError
+    from sqlalchemy.exc import IntegrityError
 
     results = []
     for obj_id in dict.fromkeys(ids):  # de-duplicate, keep order
         try:
             action(obj_id)
+            db.commit()
             results.append({"id": obj_id, "ok": True})
         except HTTPException as e:
             db.rollback()
@@ -40,4 +34,9 @@ def run_bulk(db: Session, ids: list[int], action) -> dict:
         except ValidationError as e:
             db.rollback()
             results.append({"id": obj_id, "ok": False, "error": e.errors()[0].get("msg", "Invalid value")})
+        except IntegrityError:
+            db.rollback()
+            results.append(
+                {"id": obj_id, "ok": False, "error": "Conflicts with another change made at the same time; try again"}
+            )
     return {"results": results, "done": sum(r["ok"] for r in results)}

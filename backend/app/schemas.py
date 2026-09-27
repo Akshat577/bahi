@@ -14,6 +14,7 @@ class ORM(BaseModel):
 
 # --- auth ---
 
+
 class RegisterIn(BaseModel):
     name: str = Field(min_length=1, max_length=100)
     email: str = Field(pattern=r"^[^@\s]+@[^@\s]+\.[^@\s]+$", max_length=255)
@@ -39,6 +40,7 @@ class TokenOut(BaseModel):
 
 
 # --- business ---
+
 
 class BusinessIn(BaseModel):
     name: str = Field(min_length=1, max_length=200)
@@ -84,6 +86,7 @@ class MeOut(BaseModel):
 
 # --- parties ---
 
+
 class PartyIn(BaseModel):
     name: str = Field(min_length=1, max_length=200)
     party_type: PartyType = "customer"
@@ -103,6 +106,7 @@ class PartyOut(PartyIn, ORM):
     @field_serializer("last_reminded_at")
     def _utc(self, value: datetime | None) -> str | None:
         return value.replace(tzinfo=None).isoformat() + "Z" if value else None
+
     balance: float = 0
 
 
@@ -111,7 +115,7 @@ class LedgerEntry(BaseModel):
     kind: str
     ref: str | None
     invoice_id: int | None = None
-    debit: float = 0   # increases what the party owes us
+    debit: float = 0  # increases what the party owes us
     credit: float = 0  # decreases it
     balance: float
 
@@ -123,6 +127,7 @@ class LedgerOut(BaseModel):
 
 
 # --- items ---
+
 
 class ItemIn(BaseModel):
     name: str = Field(min_length=1, max_length=200)
@@ -142,6 +147,7 @@ class ItemOut(ItemIn, ORM):
 
 
 # --- invoices ---
+
 
 class LineIn(BaseModel):
     item_id: int | None = None
@@ -232,6 +238,7 @@ class NoteRef(ORM):
 
 # --- payments ---
 
+
 class PaymentIn(BaseModel):
     direction: Literal["in", "out"]
     party_id: int | None = None
@@ -265,6 +272,7 @@ InvoiceOut.model_rebuild()
 
 # --- expenses ---
 
+
 class ExpenseIn(BaseModel):
     category: str = Field(min_length=1, max_length=100)
     date: date
@@ -280,6 +288,7 @@ class ExpenseOut(ExpenseIn, ORM):
 
 
 # --- audit ---
+
 
 class AuditOut(ORM):
     id: int

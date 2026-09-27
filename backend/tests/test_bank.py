@@ -28,22 +28,45 @@ def _setup(client):
     sharma = client.post("/api/parties", json={"name": "Sharma Traders"}).json()
     delta = client.post("/api/parties", json={"name": "Delta Distributors", "party_type": "supplier"}).json()
     # Already in the books: the supplier payment, so the statement line should match it automatically.
-    client.post("/api/payments", json={"direction": "out", "party_id": delta["id"], "date": "2026-03-06",
-                                       "amount": 10000, "mode": "bank", "account_id": bank["id"]}).raise_for_status()
+    client.post(
+        "/api/payments",
+        json={
+            "direction": "out",
+            "party_id": delta["id"],
+            "date": "2026-03-06",
+            "amount": 10000,
+            "mode": "bank",
+            "account_id": bank["id"],
+        },
+    ).raise_for_status()
     return acc, bank, sharma, delta
 
 
 def _upload(client, account_id, text=HDFC_CSV, name="hdfc.csv"):
-    return client.post("/api/bank/import", data={"account_id": str(account_id)},
-                       files={"file": (name, text.encode() if isinstance(text, str) else text, "text/csv")})
+    return client.post(
+        "/api/bank/import",
+        data={"account_id": str(account_id)},
+        files={"file": (name, text.encode() if isinstance(text, str) else text, "text/csv")},
+    )
 
 
 def test_import_match_suggest_book_and_reconcile(client, monkeypatch):
     acc, bank, sharma, delta = _setup(client)
     monkeypatch.setattr(ai, "available", lambda: True)
-    monkeypatch.setattr(ai, "categorise", lambda business, lines, *a: [
-        {"line_id": l["line_id"], "kind": "expense", "new_account_name": "Staff Welfare", "confidence": 0.62,
-         "reason": "Food delivery"} for l in lines])
+    monkeypatch.setattr(
+        ai,
+        "categorise",
+        lambda business, lines, *a: [
+            {
+                "line_id": l["line_id"],
+                "kind": "expense",
+                "new_account_name": "Staff Welfare",
+                "confidence": 0.62,
+                "reason": "Food delivery",
+            }
+            for l in lines
+        ],
+    )
 
     r = _upload(client, bank["id"])
     assert r.status_code == 201, r.text
@@ -51,8 +74,14 @@ def test_import_match_suggest_book_and_reconcile(client, monkeypatch):
     assert res["imported"] == 6 and res["matched"] == 1
     assert res["suggested"] == {"history": 0, "party": 1, "rule": 3, "ai": 1}
 
-    lines = {l["description"][:12]: l for l in client.get("/api/bank/lines", params={"account_id": bank["id"]}).json()["lines"]}
-    assert lines["NEFT DR-HDFC"]["status"] == "matched" and lines["NEFT DR-HDFC"]["match_label"] == "Payment to Delta Distributors"
+    lines = {
+        l["description"][:12]: l
+        for l in client.get("/api/bank/lines", params={"account_id": bank["id"]}).json()["lines"]
+    }
+    assert (
+        lines["NEFT DR-HDFC"]["status"] == "matched"
+        and lines["NEFT DR-HDFC"]["match_label"] == "Payment to Delta Distributors"
+    )
     s = {k: v["suggestion"] for k, v in lines.items()}
     assert s["UPI-SHARMA T"]["kind"] == "receipt" and s["UPI-SHARMA T"]["party_id"] == sharma["id"]
     assert s["ATW-512345XX"] == {**s["ATW-512345XX"], "kind": "transfer", "account_id": acc["cash"]["id"]}
@@ -61,10 +90,13 @@ def test_import_match_suggest_book_and_reconcile(client, monkeypatch):
     assert s["UPI-SWIGGY-s"]["source"] == "ai"
 
     # Book every suggestion in one go, as the "book all" button does.
-    items = [{"line_id": l["id"], **{k: l["suggestion"].get(k) for k in ("kind", "party_id", "account_id", "account_name")}}
-             for l in lines.values() if l["status"] == "unmatched"]
+    items = [
+        {"line_id": l["id"], **{k: l["suggestion"].get(k) for k in ("kind", "party_id", "account_id", "account_name")}}
+        for l in lines.values()
+        if l["status"] == "unmatched"
+    ]
     booked = client.post("/api/bank/book", json={"items": items}).json()
-    assert booked["booked"] == 5, booked
+    assert booked["done"] == 5, booked
 
     rec = client.get("/api/bank/reconciliation", params={"account_id": bank["id"], "as_of": "2026-03-31"}).json()
     assert rec["bank_balance"] == 142652.30 and rec["books_balance"] == 142652.30 and rec["difference"] == 0
@@ -89,24 +121,41 @@ def test_undo_manual_match_and_ignore(client):
     _upload(client, bank["id"])
     lines = client.get("/api/bank/lines", params={"account_id": bank["id"]}).json()["lines"]
     sms = next(l for l in lines if l["description"].startswith("SMS"))
-    client.post("/api/bank/book", json={"items": [{"line_id": sms["id"], "kind": "expense", "account_name": "Bank Charges"}]})
+    client.post(
+        "/api/bank/book", json={"items": [{"line_id": sms["id"], "kind": "expense", "account_name": "Bank Charges"}]}
+    )
     assert len(client.get("/api/expenses").json()) == 1
     assert client.post(f"/api/bank/lines/{sms['id']}/undo").json()["status"] == "unmatched"
     assert client.get("/api/expenses").json() == []  # the entry created from the line goes too
 
     # An existing entry recorded a day later can be matched by hand.
     swiggy = next(l for l in lines if "SWIGGY" in l["description"])
-    client.post("/api/expenses", json={"category": "Staff Welfare", "date": "2026-03-11", "amount": 450,
-                                       "mode": "bank", "account_id": bank["id"]})
+    client.post(
+        "/api/expenses",
+        json={
+            "category": "Staff Welfare",
+            "date": "2026-03-11",
+            "amount": 450,
+            "mode": "bank",
+            "account_id": bank["id"],
+        },
+    )
     cands = client.get(f"/api/bank/lines/{swiggy['id']}/candidates").json()
     assert len(cands) == 1
-    assert client.post(f"/api/bank/lines/{swiggy['id']}/match", json={"type": cands[0]["type"], "id": cands[0]["id"]}).json()["status"] == "matched"
+    assert (
+        client.post(
+            f"/api/bank/lines/{swiggy['id']}/match", json={"type": cands[0]["type"], "id": cands[0]["id"]}
+        ).json()["status"]
+        == "matched"
+    )
 
     atm = next(l for l in lines if l["description"].startswith("ATW"))
     assert client.post(f"/api/bank/lines/{atm['id']}/ignore").json()["status"] == "ignored"
     assert client.post(f"/api/bank/lines/{atm['id']}/undo").json()["status"] == "unmatched"
 
-    bad = client.post("/api/bank/book", json={"items": [{"line_id": atm["id"], "kind": "receipt", "party_id": sharma["id"]}]}).json()
+    bad = client.post(
+        "/api/bank/book", json={"items": [{"line_id": atm["id"], "kind": "receipt", "party_id": sharma["id"]}]}
+    ).json()
     assert not bad["results"][0]["ok"] and "Money in is a receipt" in bad["results"][0]["error"]
 
 
@@ -125,34 +174,60 @@ def test_excel_statement(client):
     wb.save(buf)
     r = _upload(client, bank["id"], buf.getvalue(), "stmt.xlsx")
     assert r.status_code == 201, r.text
-    amounts = sorted(l["amount"] for l in client.get("/api/bank/lines", params={"account_id": bank["id"]}).json()["lines"])
+    amounts = sorted(
+        l["amount"] for l in client.get("/api/bank/lines", params={"account_id": bank["id"]}).json()["lines"]
+    )
     assert amounts == [-1200.5, 3000]
 
 
 def test_pdf_needs_ai_and_uses_it(client, monkeypatch):
     acc, bank, *_ = _setup(client)
-    r = client.post("/api/bank/import", data={"account_id": str(bank["id"])}, files={"file": ("s.pdf", b"%PDF-1.4", "application/pdf")})
+    r = client.post(
+        "/api/bank/import",
+        data={"account_id": str(bank["id"])},
+        files={"file": ("s.pdf", b"%PDF-1.4", "application/pdf")},
+    )
     assert r.status_code == 400 and "GEMINI_API_KEY" in r.json()["detail"]
 
-    monkeypatch.setattr(ai, "extract_statement", lambda content, mime: {"closing_balance": 150500, "transactions": [
-        {"date": "2026-03-15", "description": "NEFT CR ACME", "credit": 500, "balance": 150500}]})
-    r = client.post("/api/bank/import", data={"account_id": str(bank["id"]), "use_ai": "false"},
-                    files={"file": ("s.pdf", b"%PDF-1.4", "application/pdf")})
+    monkeypatch.setattr(
+        ai,
+        "extract_statement",
+        lambda content, mime: {
+            "closing_balance": 150500,
+            "transactions": [{"date": "2026-03-15", "description": "NEFT CR ACME", "credit": 500, "balance": 150500}],
+        },
+    )
+    r = client.post(
+        "/api/bank/import",
+        data={"account_id": str(bank["id"]), "use_ai": "false"},
+        files={"file": ("s.pdf", b"%PDF-1.4", "application/pdf")},
+    )
     assert r.status_code == 201 and r.json()["read_with_ai"] and r.json()["imported"] == 1
 
 
 def test_bank_permissions_and_lock(client):
     acc, bank, *_ = _setup(client)
     _upload(client, bank["id"])
-    team = client.post("/api/team", json={"name": "S", "email": "bank-staff@x.com", "role": "staff", "password": "secret1"})
+    team = client.post(
+        "/api/team", json={"name": "S", "email": "bank-staff@x.com", "role": "staff", "password": "secret1"}
+    )
     staff = TestClient(app)
-    staff.headers["Authorization"] = "Bearer " + staff.post("/api/auth/login", json={"email": "bank-staff@x.com", "password": "secret1"}).json()["access_token"]
+    staff.headers["Authorization"] = (
+        "Bearer "
+        + staff.post("/api/auth/login", json={"email": "bank-staff@x.com", "password": "secret1"}).json()[
+            "access_token"
+        ]
+    )
     staff.headers["X-Business-Id"] = str(client.get("/api/business").json()["id"])
-    assert team.status_code == 201 and staff.get("/api/bank/lines", params={"account_id": bank["id"]}).status_code == 403
+    assert (
+        team.status_code == 201 and staff.get("/api/bank/lines", params={"account_id": bank["id"]}).status_code == 403
+    )
 
     client.put("/api/business/lock", json={"lock_date": "2026-03-31"})
     line = client.get("/api/bank/lines", params={"account_id": bank["id"], "status": "unmatched"}).json()["lines"][0]
-    res = client.post("/api/bank/book", json={"items": [{"line_id": line["id"], "kind": "journal", "account_name": "Suspense"}]}).json()
+    res = client.post(
+        "/api/bank/book", json={"items": [{"line_id": line["id"], "kind": "journal", "account_name": "Suspense"}]}
+    ).json()
     assert not res["results"][0]["ok"] and "locked" in res["results"][0]["error"]
 
 
@@ -162,9 +237,11 @@ def test_balance_check_only_changes_amounts_with_evidence():
     from app.services.bank_import import Row, check_balances
 
     def rows():
-        return [Row(d(2026, 4, 1), "UPI/DR/rent", 5000, balance=45381.58),   # sign flipped: always fixed
-                Row(d(2026, 4, 2), "NARENDRA", 20080, balance=65389.58),     # the statement says 20,008
-                Row(d(2026, 4, 3), "KOTA", 5644, balance=71033.54)]          # amount right, balance off by paise
+        return [
+            Row(d(2026, 4, 1), "UPI/DR/rent", 5000, balance=45381.58),  # sign flipped: always fixed
+            Row(d(2026, 4, 2), "NARENDRA", 20080, balance=65389.58),  # the statement says 20,008
+            Row(d(2026, 4, 3), "KOTA", 5644, balance=71033.54),
+        ]  # amount right, balance off by paise
 
     printed = {45381.58, 5000.0, 20008.0, 65389.58, 5644.0}
     r = rows()
@@ -182,7 +259,10 @@ def test_balance_check_only_changes_amounts_with_evidence():
 def test_printed_amounts_reads_indian_grouping():
     from app.services.bank_import import _MONEY
 
-    found = {float(m.replace(",", "")) for m in _MONEY.findall("B/F 50,381.58 NEFT 1,72,255.84 fee 6.00 ref 509215809890 12.5")}
+    found = {
+        float(m.replace(",", ""))
+        for m in _MONEY.findall("B/F 50,381.58 NEFT 1,72,255.84 fee 6.00 ref 509215809890 12.5")
+    }
     assert found == {50381.58, 172255.84, 6.0}
 
 
@@ -200,8 +280,10 @@ def test_long_pdfs_are_split_into_chunks():
 
 
 HEADER = ["Date", "Narration", "Chq./Ref.No.", "Value Dt", "Withdrawal Amt.", "Deposit Amt.", "Closing Balance"]
-DATA = [["01/04/25", "UPI SETTLEMENT -DB", "000000000000000", "01/04/25", "", 19830.0, 8515372.31],
-        ["01/04/25", "UPI-DELHIVERY LIMITED", "0000799591149218", "01/04/25", 5000.0, "", 8510372.31]]
+DATA = [
+    ["01/04/25", "UPI SETTLEMENT -DB", "000000000000000", "01/04/25", "", 19830.0, 8515372.31],
+    ["01/04/25", "UPI-DELHIVERY LIMITED", "0000799591149218", "01/04/25", 5000.0, "", 8510372.31],
+]
 
 
 def _amounts(client, bank_id):
@@ -214,9 +296,21 @@ def test_old_binary_xls_like_hdfc_exports(client):
     acc, bank, *_ = _setup(client)
     book = xlwt.Workbook()
     sheet = book.add_sheet("Sheet 1")
-    for r, row in enumerate([["HDFC BANK Ltd."], [], ["M/S. SOME CUSTOMER"], ["*" * 20], HEADER, ["*" * 8] * 7, *DATA,
-                             [], ["STATEMENT SUMMARY :-"], ["Opening Balance", "", "", "", "Debits", "Credits", "Closing Bal"],
-                             [8495542.31, "", "", "", 5000.0, 19830.0, 8510372.31]]):
+    for r, row in enumerate(
+        [
+            ["HDFC BANK Ltd."],
+            [],
+            ["M/S. SOME CUSTOMER"],
+            ["*" * 20],
+            HEADER,
+            ["*" * 8] * 7,
+            *DATA,
+            [],
+            ["STATEMENT SUMMARY :-"],
+            ["Opening Balance", "", "", "", "Debits", "Credits", "Closing Bal"],
+            [8495542.31, "", "", "", 5000.0, 19830.0, 8510372.31],
+        ]
+    ):
         for c, value in enumerate(row):
             sheet.write(r, c, value)
     buf = io.BytesIO()
@@ -231,8 +325,11 @@ def test_xls_that_is_really_html_or_xlsx(client):
     from openpyxl import Workbook
 
     acc, bank, *_ = _setup(client)
-    html = "<html><body><table>" + "".join(
-        "<tr>" + "".join(f"<td>{c}</td>" for c in row) + "</tr>" for row in [HEADER, *DATA]) + "</table></body></html>"
+    html = (
+        "<html><body><table>"
+        + "".join("<tr>" + "".join(f"<td>{c}</td>" for c in row) + "</tr>" for row in [HEADER, *DATA])
+        + "</table></body></html>"
+    )
     assert _upload(client, bank["id"], html, "statement.xls").json()["imported"] == 2
 
     wb = Workbook()
@@ -247,17 +344,24 @@ def test_xls_that_is_really_html_or_xlsx(client):
 def test_bulk_book_ignore_and_undo(client):
     acc, bank, sharma, delta = _setup(client)
     csv_text = "Date,Narration,Withdrawal Amt.,Deposit Amt.,Closing Balance\n" + "\n".join(
-        f"0{d}/03/26,UPI-DELHIVERY LIMITED-delhivery@ybl-{d},{100 * d},,{150000 - 50 * d * (d + 1)}" for d in range(1, 6))
+        f"0{d}/03/26,UPI-DELHIVERY LIMITED-delhivery@ybl-{d},{100 * d},,{150000 - 50 * d * (d + 1)}"
+        for d in range(1, 6)
+    )
     _upload(client, bank["id"], csv_text, "courier.csv")
     ids = [l["id"] for l in client.get("/api/bank/lines", params={"account_id": bank["id"]}).json()["lines"]]
     # One choice for all five lines: book them as the same new expense head.
-    res = client.post("/api/bank/book", json={"items": [{"line_id": i, "kind": "expense", "account_name": "Courier Charges"} for i in ids]}).json()
-    assert res["booked"] == 5
+    res = client.post(
+        "/api/bank/book",
+        json={"items": [{"line_id": i, "kind": "expense", "account_name": "Courier Charges"} for i in ids]},
+    ).json()
+    assert res["done"] == 5
     assert sum(e["amount"] for e in client.get("/api/expenses").json() if e["category"] == "Courier Charges") == 1500
     assert sum(a["name"] == "Courier Charges" for a in client.get("/api/accounts").json()) == 1  # created once
 
     undone = client.post("/api/bank/lines/bulk", json={"action": "undo", "line_ids": ids}).json()
-    assert undone["done"] == 5 and not [e for e in client.get("/api/expenses").json() if e["category"] == "Courier Charges"]
+    assert undone["done"] == 5 and not [
+        e for e in client.get("/api/expenses").json() if e["category"] == "Courier Charges"
+    ]
     assert client.post("/api/bank/lines/bulk", json={"action": "ignore", "line_ids": ids[:3]}).json()["done"] == 3
     counts = client.get("/api/bank/lines", params={"account_id": bank["id"]}).json()["counts"]
     assert counts == {"ignored": 3, "unmatched": 2}

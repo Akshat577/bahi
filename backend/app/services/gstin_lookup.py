@@ -9,11 +9,12 @@ needs a captcha and has no free API. Lookups cost credits, so:
 """
 
 import logging
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import httpx
 from fastapi import HTTPException
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from ..config import GSTIN_API_KEY, GSTIN_API_URL
@@ -27,9 +28,18 @@ NOT_FOUND_HOURS = 24  # a "not registered" answer is remembered briefly, so rety
 NOT_FOUND = "This GSTIN isn't registered in the GST database. Check the number."
 
 # 4th character of the PAN inside a GSTIN.
-ENTITY = {"P": "Individual / Proprietor", "C": "Company", "H": "Hindu Undivided Family", "F": "Firm / LLP",
-          "A": "Association of Persons", "T": "Trust", "B": "Body of Individuals", "L": "Local Authority",
-          "J": "Artificial Juridical Person", "G": "Government"}
+ENTITY = {
+    "P": "Individual / Proprietor",
+    "C": "Company",
+    "H": "Hindu Undivided Family",
+    "F": "Firm / LLP",
+    "A": "Association of Persons",
+    "T": "Trust",
+    "B": "Body of Individuals",
+    "L": "Local Authority",
+    "J": "Artificial Juridical Person",
+    "G": "Government",
+}
 
 
 def live() -> bool:
@@ -58,7 +68,9 @@ def fetch(gstin: str) -> dict:
     if r.status_code == 404:
         raise HTTPException(404, NOT_FOUND)
     if r.status_code in (401, 402, 403):
-        raise HTTPException(503, "GSTIN lookup isn't available right now (the lookup key is invalid or out of credits).")
+        raise HTTPException(
+            503, "GSTIN lookup isn't available right now (the lookup key is invalid or out of credits)."
+        )
     if r.status_code in (429, 502, 503):
         raise HTTPException(503, "The GST lookup service is busy. Try again in a minute.")
     raise HTTPException(502, f"GST lookup failed ({r.status_code}). Fill the details by hand.")
@@ -68,12 +80,28 @@ def _shape(gstin: str, d: dict) -> dict:
     addr = d.get("address_details") or {}
     return {
         **offline(gstin),
-        "legal_name": d.get("legal_name"), "trade_name": d.get("trade_name"), "status": d.get("status"),
-        "taxpayer_type": d.get("taxpayer_type"), "constitution": d.get("business_constitution"),
-        "registration_date": d.get("registration_date"), "cancellation_date": d.get("cancellation_date"),
-        "address": d.get("address"), "pincode": d.get("pincode") or addr.get("pincode"),
+        "legal_name": d.get("legal_name"),
+        "trade_name": d.get("trade_name"),
+        "status": d.get("status"),
+        "taxpayer_type": d.get("taxpayer_type"),
+        "constitution": d.get("business_constitution"),
+        "registration_date": d.get("registration_date"),
+        "cancellation_date": d.get("cancellation_date"),
+        "address": d.get("address"),
+        "pincode": d.get("pincode") or addr.get("pincode"),
         "city": d.get("city") or addr.get("city") or addr.get("district"),
     }
+
+
+def _store(db: Session, cached: GstinCache | None, gstin: str, data: dict, now: datetime) -> None:
+    if cached:
+        cached.data, cached.fetched_at = data, now
+    else:
+        db.add(GstinCache(gstin=gstin, data=data, fetched_at=now))
+    try:
+        db.commit()
+    except IntegrityError:  # another request cached the same GSTIN a moment ago; theirs is as good
+        db.rollback()
 
 
 def lookup(db: Session, business: Business, gstin: str, refresh: bool = False) -> dict:
@@ -85,7 +113,7 @@ def lookup(db: Session, business: Business, gstin: str, refresh: bool = False) -
     result: dict
     if live():
         cached = db.get(GstinCache, gstin)
-        now = datetime.now(timezone.utc).replace(tzinfo=None)
+        now = datetime.now(UTC).replace(tzinfo=None)
         missing = bool(cached and cached.data.get("_not_found"))
         max_age = timedelta(hours=NOT_FOUND_HOURS) if missing else timedelta(days=CACHE_DAYS)
         fresh = cached and cached.fetched_at.replace(tzinfo=None) > now - max_age
@@ -98,24 +126,22 @@ def lookup(db: Session, business: Business, gstin: str, refresh: bool = False) -
                 data = fetch(gstin)
             except HTTPException as e:
                 if e.status_code == 404:
-                    if cached:
-                        cached.data, cached.fetched_at = {"_not_found": True}, now
-                    else:
-                        db.add(GstinCache(gstin=gstin, data={"_not_found": True}, fetched_at=now))
-                    db.commit()
+                    _store(db, cached, gstin, {"_not_found": True}, now)
                 raise
             fetched_at, from_cache = now, False
-            if cached:
-                cached.data, cached.fetched_at = data, fetched_at
-            else:
-                db.add(GstinCache(gstin=gstin, data=data, fetched_at=fetched_at))
-            db.commit()
-        result = {**_shape(gstin, data), "source": "gst", "cached": from_cache,
-                  "fetched_at": fetched_at.isoformat() + "Z"}
+            _store(db, cached, gstin, data, now)
+        result = {
+            **_shape(gstin, data),
+            "source": "gst",
+            "cached": from_cache,
+            "fetched_at": fetched_at.isoformat() + "Z",
+        }
     else:
         result = {**offline(gstin), "source": "offline"}
         # A supplier in an uploaded GSTR-2B carries its trade name there.
-        for imp in db.scalars(select(GstrImport).where(GstrImport.business_id == business.id).order_by(GstrImport.id.desc())):
+        for imp in db.scalars(
+            select(GstrImport).where(GstrImport.business_id == business.id).order_by(GstrImport.id.desc())
+        ):
             name = next((d.get("trade_name") for d in imp.docs if d.get("ctin") == gstin and d.get("trade_name")), None)
             if name:
                 result.update(trade_name=name, source="gstr2b")

@@ -1,5 +1,5 @@
 from collections import defaultdict
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy import func, select
@@ -9,16 +9,27 @@ from ..db import get_db
 from ..models import Account, AuditLog, Business, Expense, Invoice, Item, JournalEntry, Party, Payment
 from ..schemas import AuditOut, AuditPage
 from ..security import get_business
-from ..services.permissions import ensure_open, ensure_opening_editable, guard
+from ..services.permissions import guard
 
 router = APIRouter(prefix="/audit", dependencies=[guard("audit")], tags=["audit"])
 
-_MODELS = {"party": Party, "item": Item, "payment": Payment, "expense": Expense,
-           "sale": Invoice, "purchase": Invoice, "estimate": Invoice, "credit_note": Invoice, "debit_note": Invoice, "account": Account, "journal": JournalEntry}
+_MODELS = {
+    "party": Party,
+    "item": Item,
+    "payment": Payment,
+    "expense": Expense,
+    "sale": Invoice,
+    "purchase": Invoice,
+    "estimate": Invoice,
+    "credit_note": Invoice,
+    "debit_note": Invoice,
+    "account": Account,
+    "journal": JournalEntry,
+}
 
 
 def _utc_naive(dt: datetime) -> datetime:
-    return dt.astimezone(timezone.utc).replace(tzinfo=None) if dt.tzinfo else dt
+    return dt.astimezone(UTC).replace(tzinfo=None) if dt.tzinfo else dt
 
 
 @router.get("", response_model=AuditPage)
@@ -50,7 +61,11 @@ def list_audit(
 
     total = db.scalar(select(func.count()).select_from(AuditLog).where(*conds))
     rows = db.scalars(
-        select(AuditLog).where(*conds).order_by(AuditLog.created_at.desc(), AuditLog.id.desc()).limit(limit).offset(offset)
+        select(AuditLog)
+        .where(*conds)
+        .order_by(AuditLog.created_at.desc(), AuditLog.id.desc())
+        .limit(limit)
+        .offset(offset)
     ).all()
 
     # Tell the UI which records still exist, so it only links to ones that open.

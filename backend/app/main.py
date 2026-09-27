@@ -3,24 +3,49 @@ import os
 from pathlib import Path
 
 from fastapi import APIRouter, FastAPI, HTTPException
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
-from fastapi.middleware.cors import CORSMiddleware
 
-from .config import CORS_ORIGINS, FRONTEND_DIST
+from .config import CORS_ORIGINS, FRONTEND_DIST, IS_PRODUCTION
 from .db import SessionLocal, engine
 from .migrate import run_migrations
+from .routers import (
+    accounts,
+    audit,
+    auth,
+    bank,
+    business,
+    expenses,
+    gst,
+    gstin,
+    invoices,
+    items,
+    journals,
+    parties,
+    payments,
+    reports,
+    team,
+)
 from .services.accounting import backfill
-from .routers import accounts, audit, auth, bank, gst, gstin, business, expenses, invoices, items, journals, parties, payments, reports, team
 
 if engine.dialect.name == "sqlite" and os.getenv("RENDER"):
     logging.getLogger("bahi").warning(
-        "Running on SQLite inside the container: all data is lost on restart. Set DATABASE_URL to PostgreSQL.")
-run_migrations(engine)
-with SessionLocal() as _db:
-    backfill(_db)
+        "Running on SQLite inside the container: all data is lost on restart. Set DATABASE_URL to PostgreSQL."
+    )
+if run_migrations(engine):
+    # One-off for databases from before accounting and roles existed: charts, owner memberships, heads.
+    with SessionLocal() as _db:
+        backfill(_db)
 
-app = FastAPI(title="Bahi API", version="0.1.0")
+app = FastAPI(
+    title="Bahi API",
+    version="0.1.0",
+    # The API reference is for developers; don't publish a map of every endpoint in production.
+    docs_url=None if IS_PRODUCTION else "/docs",
+    redoc_url=None,
+    openapi_url=None if IS_PRODUCTION else "/openapi.json",
+)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=CORS_ORIGINS,
@@ -30,7 +55,23 @@ app.add_middleware(
 )
 
 api = APIRouter(prefix="/api")
-for module in (auth, business, parties, items, invoices, payments, expenses, reports, audit, accounts, journals, team, bank, gst, gstin):
+for module in (
+    auth,
+    business,
+    parties,
+    items,
+    invoices,
+    payments,
+    expenses,
+    reports,
+    audit,
+    accounts,
+    journals,
+    team,
+    bank,
+    gst,
+    gstin,
+):
     api.include_router(module.router)
 
 

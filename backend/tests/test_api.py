@@ -41,8 +41,10 @@ def test_sale_flow_updates_stock_balance_and_status(client):
     item = client.post("/api/items", json={"name": "Widget", "sale_price": 100, "tax_rate": 18, "stock_qty": 10}).json()
     line = {"item_id": item["id"], "name": "Widget", "qty": 2, "rate": 100, "tax_rate": 18}
 
-    r = client.post("/api/invoices", json={"type": "sale", "date": "2026-01-10", "party_id": party["id"],
-                                           "lines": [line], "amount_received": 100})
+    r = client.post(
+        "/api/invoices",
+        json={"type": "sale", "date": "2026-01-10", "party_id": party["id"], "lines": [line], "amount_received": 100},
+    )
     assert r.status_code == 201, r.text
     inv = r.json()
     assert inv["number"] == "INV-1"
@@ -52,18 +54,24 @@ def test_sale_flow_updates_stock_balance_and_status(client):
     assert client.get(f"/api/parties/{party['id']}").json()["balance"] == 136
 
     # Paying the rest through the invoice settles it.
-    r = client.post("/api/payments", json={"direction": "in", "invoice_id": inv["id"], "date": "2026-01-12", "amount": 136})
+    r = client.post(
+        "/api/payments", json={"direction": "in", "invoice_id": inv["id"], "date": "2026-01-12", "amount": 136}
+    )
     assert r.status_code == 201, r.text
     assert client.get(f"/api/invoices/{inv['id']}").json()["status"] == "paid"
     assert client.get(f"/api/parties/{party['id']}").json()["balance"] == 0
 
     # Overpaying is refused.
-    r = client.post("/api/payments", json={"direction": "in", "invoice_id": inv["id"], "date": "2026-01-12", "amount": 1})
+    r = client.post(
+        "/api/payments", json={"direction": "in", "invoice_id": inv["id"], "date": "2026-01-12", "amount": 1}
+    )
     assert r.status_code == 400
 
     # Editing reverses old stock and applies the new quantity.
-    r = client.put(f"/api/invoices/{inv['id']}", json={"date": "2026-01-10", "party_id": party["id"],
-                                                        "lines": [{**line, "qty": 5}]})
+    r = client.put(
+        f"/api/invoices/{inv['id']}",
+        json={"date": "2026-01-10", "party_id": party["id"], "lines": [{**line, "qty": 5}]},
+    )
     assert r.status_code == 200, r.text
     assert client.get("/api/items").json()[0]["stock_qty"] == 5
 
@@ -76,8 +84,14 @@ def test_sale_flow_updates_stock_balance_and_status(client):
 
 def test_estimate_converts_once_and_does_not_move_stock(client):
     item = client.post("/api/items", json={"name": "W", "sale_price": 50, "stock_qty": 4}).json()
-    est = client.post("/api/invoices", json={"type": "estimate", "date": "2026-02-01",
-                                             "lines": [{"item_id": item["id"], "name": "W", "qty": 3, "rate": 50}]}).json()
+    est = client.post(
+        "/api/invoices",
+        json={
+            "type": "estimate",
+            "date": "2026-02-01",
+            "lines": [{"item_id": item["id"], "name": "W", "qty": 3, "rate": 50}],
+        },
+    ).json()
     assert est["number"] == "EST-1"
     assert client.get("/api/items").json()[0]["stock_qty"] == 4
     sale = client.post(f"/api/invoices/{est['id']}/convert")
@@ -90,27 +104,36 @@ def test_cash_sale_is_settled_and_numbers_are_unique(client):
     line = {"name": "Misc", "qty": 1, "rate": 10}
     r = client.post("/api/invoices", json={"type": "sale", "number": "INV-2", "date": "2026-03-01", "lines": [line]})
     assert r.json()["status"] == "paid"
-    assert client.post("/api/invoices", json={"type": "sale", "number": "INV-2", "date": "2026-03-01",
-                                              "lines": [line]}).status_code == 409
+    assert (
+        client.post(
+            "/api/invoices", json={"type": "sale", "number": "INV-2", "date": "2026-03-01", "lines": [line]}
+        ).status_code
+        == 409
+    )
     # Auto numbering skips INV-2 because it was used by hand.
-    nums = [client.post("/api/invoices", json={"type": "sale", "date": "2026-03-01", "lines": [line]}).json()["number"]
-            for _ in range(2)]
+    nums = [
+        client.post("/api/invoices", json={"type": "sale", "date": "2026-03-01", "lines": [line]}).json()["number"]
+        for _ in range(2)
+    ]
     assert nums == ["INV-1", "INV-3"]
 
 
 def test_businesses_are_isolated(client):
     party = client.post("/api/parties", json={"name": "Mine"}).json()
     other = TestClient(app)
-    tok = other.post("/api/auth/register", json={"name": "O", "email": "other@x.com", "password": "secret1",
-                                                 "business_name": "O"}).json()["access_token"]
+    tok = other.post(
+        "/api/auth/register", json={"name": "O", "email": "other@x.com", "password": "secret1", "business_name": "O"}
+    ).json()["access_token"]
     other.headers["Authorization"] = f"Bearer {tok}"
     assert other.get(f"/api/parties/{party['id']}").status_code == 404
     assert other.get("/api/parties").json() == []
 
 
 def test_reports(client):
-    client.post("/api/invoices", json={"type": "sale", "date": "2026-03-01",
-                                       "lines": [{"name": "A", "qty": 1, "rate": 1000, "tax_rate": 18}]})
+    client.post(
+        "/api/invoices",
+        json={"type": "sale", "date": "2026-03-01", "lines": [{"name": "A", "qty": 1, "rate": 1000, "tax_rate": 18}]},
+    )
     client.post("/api/expenses", json={"category": "Rent", "date": "2026-03-02", "amount": 300})
     gst = client.get("/api/reports/gst", params={"date_from": "2026-03-01", "date_to": "2026-03-31"}).json()
     assert gst["outward_total"]["cgst"] == 90 and gst["outward_total"]["sgst"] == 90
@@ -144,8 +167,9 @@ def test_audit_tracks_party_lifecycle(client):
 def test_audit_invoice_edit_shows_line_and_total_changes(client):
     line = {"name": "Bolt", "qty": 2, "rate": 10, "tax_rate": 18}
     inv = client.post("/api/invoices", json={"type": "sale", "date": "2026-04-01", "lines": [line]}).json()
-    client.put(f"/api/invoices/{inv['id']}", json={"date": "2026-04-01", "notes": "rush",
-                                                    "lines": [{**line, "qty": 3}]})
+    client.put(
+        f"/api/invoices/{inv['id']}", json={"date": "2026-04-01", "notes": "rush", "lines": [{**line, "qty": 3}]}
+    )
     update = _audit(client, entity_type="sale", entity_id=inv["id"], action="update")["items"][0]
     assert update["changes"]["lines"] == [["Bolt: 2 × ₹10, GST 18%"], ["Bolt: 3 × ₹10, GST 18%"]]
     assert update["changes"]["total"] == [24, 35]
@@ -155,8 +179,9 @@ def test_audit_invoice_edit_shows_line_and_total_changes(client):
 
 def test_audit_payments_and_failed_requests(client):
     party = client.post("/api/parties", json={"name": "P"}).json()
-    pay = client.post("/api/payments", json={"direction": "in", "party_id": party["id"], "date": "2026-04-02",
-                                             "amount": 50}).json()
+    pay = client.post(
+        "/api/payments", json={"direction": "in", "party_id": party["id"], "date": "2026-04-02", "amount": 50}
+    ).json()
     create = _audit(client, entity_type="payment")["items"][0]
     assert create["changes"]["party"] == [None, "P"] and create["label"] == "₹50.00 from P"
     # A refused request leaves no trace.
@@ -169,7 +194,9 @@ def test_audit_payments_and_failed_requests(client):
 def test_audit_is_per_business(client):
     client.post("/api/parties", json={"name": "Secret"})
     other = TestClient(app)
-    tok = other.post("/api/auth/register", json={"name": "O", "email": "audit-other@x.com", "password": "secret1",
-                                                 "business_name": "O"}).json()["access_token"]
+    tok = other.post(
+        "/api/auth/register",
+        json={"name": "O", "email": "audit-other@x.com", "password": "secret1", "business_name": "O"},
+    ).json()["access_token"]
     other.headers["Authorization"] = f"Bearer {tok}"
     assert _audit(other)["total"] == 0

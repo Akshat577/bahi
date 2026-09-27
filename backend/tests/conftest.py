@@ -5,6 +5,7 @@ import tempfile
 # (conftest.py loads before every test module, so this is the one safe place.)
 # Set TEST_DATABASE_URL to run the suite against PostgreSQL (use an empty, throwaway database).
 os.environ["DATABASE_URL"] = os.environ.get("TEST_DATABASE_URL") or f"sqlite:///{tempfile.mkdtemp()}/test.db"
+os.environ["RATE_LIMITS"] = "off"  # tests register many users from one address; test_security turns limits on
 
 import pytest
 

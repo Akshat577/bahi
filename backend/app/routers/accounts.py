@@ -4,12 +4,12 @@ from sqlalchemy import update as sql_update
 from sqlalchemy.orm import Session
 
 from ..db import get_db
-from ..models import Account, Business, Expense, JournalLine, Payment
+from ..models import Account, BankStatement, Business, Expense, JournalLine, Payment
 from ..schemas import AccountIn, AccountOut
 from ..security import get_business
-from ..services.permissions import READ, WRITE, FULL, ensure_opening_editable, level, require
 from ..services.accounting import TYPE_ORDER, Books
 from ..services.audit import record, snapshot
+from ..services.permissions import FULL, READ, WRITE, ensure_opening_editable, level, require
 from .common import owned
 
 router = APIRouter(prefix="/accounts", tags=["accounting"])
@@ -28,7 +28,9 @@ def _out(account: Account, balances: dict[int, float]) -> AccountOut:
 
 def _name_taken(db: Session, business: Business, data: AccountIn, exclude_id: int | None = None) -> bool:
     stmt = select(Account.id).where(
-        Account.business_id == business.id, Account.type == data.type, func.lower(Account.name) == data.name.strip().lower()
+        Account.business_id == business.id,
+        Account.type == data.type,
+        func.lower(Account.name) == data.name.strip().lower(),
     )
     if exclude_id:
         stmt = stmt.where(Account.id != exclude_id)
@@ -45,8 +47,15 @@ def list_accounts(kind: str | None = None, business: Business = Depends(get_busi
     books = Books(db, business)
     balances = books.account_balances()
     # Cash and bank first (cash before bank), then system accounts, then the user's own.
-    accounts = sorted(books.accounts.values(), key=lambda a: (
-        TYPE_ORDER[a.type], {"cash": 0, "bank": 1}.get(a.subtype, 2), a.system_key is None, a.name.lower()))
+    accounts = sorted(
+        books.accounts.values(),
+        key=lambda a: (
+            TYPE_ORDER[a.type],
+            {"cash": 0, "bank": 1}.get(a.subtype, 2),
+            a.system_key is None,
+            a.name.lower(),
+        ),
+    )
     if kind == "cash_bank":
         accounts = [a for a in accounts if a.subtype in ("cash", "bank")]
     return [_out(a, balances) for a in accounts]
@@ -103,17 +112,19 @@ def delete(account_id: int, business: Business = Depends(get_business), db: Sess
         db.scalar(select(JournalLine.id).where(JournalLine.account_id == account.id).limit(1))
         or db.scalar(select(Payment.id).where(Payment.account_id == account.id).limit(1))
         or db.scalar(select(Expense.id).where(Expense.account_id == account.id).limit(1))
+        or db.scalar(select(BankStatement.id).where(BankStatement.account_id == account.id).limit(1))
         or (
             account.type == "expense"
             and db.scalar(
-                select(Expense.id).where(
-                    Expense.business_id == business.id, func.lower(Expense.category) == account.name.lower()
-                ).limit(1)
+                select(Expense.id)
+                .where(Expense.business_id == business.id, func.lower(Expense.category) == account.name.lower())
+                .limit(1)
             )
         )
     )
     if used:
         raise HTTPException(409, "This account has transactions, so it can't be deleted")
+    ensure_opening_editable(business, account.opening_balance, 0)
     record(db, business, "delete", account, snapshot(account))
     db.delete(account)
     db.commit()

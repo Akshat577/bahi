@@ -31,8 +31,21 @@ def snapshot(obj) -> dict:
     if isinstance(obj, Party):
         return _fields(obj, ["name", "party_type", "phone", "email", "gstin", "address", "state", "opening_balance"])
     if isinstance(obj, Item):
-        return _fields(obj, ["name", "code", "hsn", "unit", "sale_price", "purchase_price", "tax_rate", "stock_qty",
-                             "low_stock_alert", "track_stock"])
+        return _fields(
+            obj,
+            [
+                "name",
+                "code",
+                "hsn",
+                "unit",
+                "sale_price",
+                "purchase_price",
+                "tax_rate",
+                "stock_qty",
+                "low_stock_alert",
+                "track_stock",
+            ],
+        )
     if isinstance(obj, Invoice):
         snap = {
             **_fields(obj, ["number", "date", "due_date"]),
@@ -58,8 +71,11 @@ def snapshot(obj) -> dict:
             **_fields(obj, ["reference", "notes"]),
         }
     if isinstance(obj, Expense):
-        return {**_fields(obj, ["category", "date", "amount", "mode"]),
-                "account": obj.account.name if obj.account else None, **_fields(obj, ["notes"])}
+        return {
+            **_fields(obj, ["category", "date", "amount", "mode"]),
+            "account": obj.account.name if obj.account else None,
+            **_fields(obj, ["notes"]),
+        }
     if isinstance(obj, Account):
         return _fields(obj, ["name", "type", "subtype", "opening_balance", "details"])
     if isinstance(obj, JournalEntry):
@@ -72,8 +88,23 @@ def snapshot(obj) -> dict:
             "total": _v(obj.total),
         }
     if isinstance(obj, Business):
-        return _fields(obj, ["name", "gstin", "phone", "email", "address", "state", "sale_prefix", "estimate_prefix",
-                             "purchase_prefix", "bank_details", "terms", "lock_date"])
+        return _fields(
+            obj,
+            [
+                "name",
+                "gstin",
+                "phone",
+                "email",
+                "address",
+                "state",
+                "sale_prefix",
+                "estimate_prefix",
+                "purchase_prefix",
+                "bank_details",
+                "terms",
+                "lock_date",
+            ],
+        )
     if isinstance(obj, Membership):
         return {"name": obj.user.name, "email": obj.user.email, "role": obj.role}
     raise TypeError(f"No audit snapshot for {type(obj).__name__}")
@@ -82,8 +113,16 @@ def snapshot(obj) -> dict:
 def entity_type(obj) -> str:
     if isinstance(obj, Invoice):
         return obj.type  # sale | purchase | estimate
-    return {Party: "party", Item: "item", Payment: "payment", Expense: "expense", Business: "business",
-            Account: "account", JournalEntry: "journal", Membership: "member"}[type(obj)]
+    return {
+        Party: "party",
+        Item: "item",
+        Payment: "payment",
+        Expense: "expense",
+        Business: "business",
+        Account: "account",
+        JournalEntry: "journal",
+        Membership: "member",
+    }[type(obj)]
 
 
 def label(obj) -> str:

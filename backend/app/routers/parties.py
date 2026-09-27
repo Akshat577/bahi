@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Response
@@ -10,9 +10,9 @@ from ..db import get_db
 from ..models import Business, Invoice, JournalEntry, JournalLine, Party, Payment
 from ..schemas import LedgerEntry, LedgerOut, PartyIn, PartyOut
 from ..security import get_business
-from ..services.permissions import FULL, ensure_open, ensure_opening_editable, guard, require
 from ..services.audit import record, snapshot
 from ..services.ledger import party_balances
+from ..services.permissions import FULL, ensure_opening_editable, guard, require
 from .common import owned, run_bulk
 
 router = APIRouter(prefix="/parties", dependencies=[guard("masters")], tags=["parties"])
@@ -79,6 +79,7 @@ def delete(party_id: int, business: Business = Depends(get_business), db: Sessio
     )
     if used:
         raise HTTPException(409, "This party has transactions. Delete those first.")
+    ensure_opening_editable(business, party.opening_balance, 0)
     record(db, business, "delete", party, snapshot(party))
     db.delete(party)
     db.commit()
@@ -90,7 +91,9 @@ def ledger(party_id: int, business: Business = Depends(get_business), db: Sessio
     party = owned(db, Party, party_id, business, "Party")
     rows = []  # (date, created_at, kind, ref, invoice_id, debit, credit)
     for inv in db.scalars(select(Invoice).where(Invoice.party_id == party.id, Invoice.type != "estimate")):
-        kind = {"sale": "Sale", "purchase": "Purchase", "credit_note": "Credit note", "debit_note": "Debit note"}[inv.type]
+        kind = {"sale": "Sale", "purchase": "Purchase", "credit_note": "Credit note", "debit_note": "Debit note"}[
+            inv.type
+        ]
         if inv.type in ("sale", "debit_note"):
             rows.append((inv.date, inv.created_at, kind, inv.number, inv.id, inv.total, 0))
         else:
@@ -122,7 +125,7 @@ def ledger(party_id: int, business: Business = Depends(get_business), db: Sessio
 def mark_reminded(party_id: int, business: Business = Depends(get_business), db: Session = Depends(get_db)):
     """Record that a payment reminder was just sent, so the aging report can show when."""
     party = owned(db, Party, party_id, business, "Party")
-    party.last_reminded_at = datetime.now(timezone.utc).replace(tzinfo=None)
+    party.last_reminded_at = datetime.now(UTC).replace(tzinfo=None)
     db.commit()
     return _out(party, party_balances(db, business.id).get(party.id, 0))
 
@@ -146,7 +149,17 @@ def bulk(data: PartyBulkIn, business: Business = Depends(get_business), db: Sess
     def change(party_id: int):
         p = owned(db, Party, party_id, business, "Party")
         fields = {k: getattr(p, k) for k in PartyIn.model_fields}
-        update(party_id, PartyIn(**{**fields, **({"party_type": data.party_type} if data.party_type else {}),
-                                     **({"state": data.state} if data.state else {})}), business, db)
+        update(
+            party_id,
+            PartyIn(
+                **{
+                    **fields,
+                    **({"party_type": data.party_type} if data.party_type else {}),
+                    **({"state": data.state} if data.state else {}),
+                }
+            ),
+            business,
+            db,
+        )
 
     return run_bulk(db, data.ids, change)

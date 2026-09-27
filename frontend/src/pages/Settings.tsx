@@ -2,7 +2,7 @@ import { CheckCircle2, KeyRound, Lock } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { Button, Card, ErrorNote, Field, Input, PageHeader, Select, Textarea } from "../components/ui";
-import { api } from "../lib/api";
+import { api, setToken } from "../lib/api";
 import { useAuth } from "../lib/auth";
 import GstinDetails from "../components/GstinDetails";
 import { fmtDate } from "../lib/format";
@@ -179,7 +179,9 @@ function ChangePassword() {
     setSaving(true);
     setError(null);
     try {
-      await api("/auth/password", { body: form });
+      // Other sessions are signed out; this one continues with the fresh token.
+      const res = await api<{ access_token: string }>("/auth/password", { body: form });
+      setToken(res.access_token);
       setForm({ current_password: "", new_password: "" });
       setDone(true);
     } catch (e) {

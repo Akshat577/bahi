@@ -44,8 +44,15 @@ class RoleIn(BaseModel):
 
 
 def _out(m: Membership, business: Business) -> MemberOut:
-    return MemberOut(id=m.id, user_id=m.user_id, name=m.user.name, email=m.user.email, role=m.role,
-                     role_label=ROLE_LABEL.get(m.role, m.role), is_you=m.user_id == business.actor.id)
+    return MemberOut(
+        id=m.id,
+        user_id=m.user_id,
+        name=m.user.name,
+        email=m.user.email,
+        role=m.role,
+        role_label=ROLE_LABEL.get(m.role, m.role),
+        is_you=m.user_id == business.actor.id,
+    )
 
 
 def _check_role(role: str) -> None:
@@ -63,8 +70,10 @@ def _load(db: Session, business: Business, member_id: int) -> Membership:
 @router.get("", response_model=list[MemberOut])
 def list_members(business: Business = Depends(get_business), db: Session = Depends(get_db)):
     rows = db.scalars(
-        select(Membership).options(selectinload(Membership.user))
-        .where(Membership.business_id == business.id).order_by(Membership.role != "owner", Membership.id)
+        select(Membership)
+        .options(selectinload(Membership.user))
+        .where(Membership.business_id == business.id)
+        .order_by(Membership.role != "owner", Membership.id)
     )
     return [_out(m, business) for m in rows]
 
@@ -91,7 +100,9 @@ def add_member(data: MemberIn, business: Business = Depends(get_business), db: S
 
 
 @router.put("/{member_id}", response_model=MemberOut)
-def change_role(member_id: int, data: RoleIn, business: Business = Depends(get_business), db: Session = Depends(get_db)):
+def change_role(
+    member_id: int, data: RoleIn, business: Business = Depends(get_business), db: Session = Depends(get_db)
+):
     _check_role(data.role)
     m = _load(db, business, member_id)
     if m.role == "owner":

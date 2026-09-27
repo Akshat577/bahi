@@ -21,7 +21,18 @@ from fastapi import HTTPException
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, selectinload
 
-from ..models import Account, Business, Expense, Invoice, InvoiceLine, Item, JournalEntry, JournalLine, Membership, Party, Payment
+from ..models import (
+    Account,
+    Business,
+    Expense,
+    Invoice,
+    InvoiceLine,
+    Item,
+    JournalEntry,
+    Membership,
+    Party,
+    Payment,
+)
 from .gst import r2
 
 # key, name, type, subtype
@@ -52,13 +63,12 @@ PARTY_SUBTYPES = ("receivable", "payable")
 
 # --- chart of accounts -----------------------------------------------------------------------------
 
+
 def ensure_chart(db: Session, business: Business) -> dict[str, Account]:
     """Create any missing system accounts and return them by key. Safe to call repeatedly."""
     existing = {
         a.system_key: a
-        for a in db.scalars(
-            select(Account).where(Account.business_id == business.id, Account.system_key.is_not(None))
-        )
+        for a in db.scalars(select(Account).where(Account.business_id == business.id, Account.system_key.is_not(None)))
     }
     for key, name, type_, subtype in SYSTEM_ACCOUNTS:
         if key not in existing:
@@ -99,7 +109,9 @@ def expense_account(db: Session, business: Business, category: str) -> Account:
 def backfill(db: Session) -> None:
     """Bring data from before accounting existed into the books: charts, payment accounts, expense heads."""
     for business in db.scalars(select(Business)).all():
-        if not db.scalar(select(Membership.id).where(Membership.business_id == business.id, Membership.role == "owner")):
+        if not db.scalar(
+            select(Membership.id).where(Membership.business_id == business.id, Membership.role == "owner")
+        ):
             db.add(Membership(user_id=business.owner_id, business_id=business.id, role="owner"))
         chart = ensure_chart(db, business)
         for model in (Payment, Expense):
@@ -111,6 +123,7 @@ def backfill(db: Session) -> None:
 
 
 # --- postings --------------------------------------------------------------------------------------
+
 
 @dataclass
 class Line:
@@ -143,8 +156,17 @@ class Voucher:
             self.lines.append(Line(account.id, credit=-amount, party_id=party_id))
 
 
-_KIND_ORDER = {"Opening": 0, "Journal": 1, "Purchase": 2, "Debit Note": 3, "Sale": 4, "Credit Note": 5,
-               "Receipt": 6, "Payment": 7, "Expense": 8}
+_KIND_ORDER = {
+    "Opening": 0,
+    "Journal": 1,
+    "Purchase": 2,
+    "Debit Note": 3,
+    "Sale": 4,
+    "Credit Note": 5,
+    "Receipt": 6,
+    "Payment": 7,
+    "Expense": 8,
+}
 
 
 def _in_range(d: date | None, date_from: date | None, date_to: date | None) -> bool:
@@ -245,7 +267,9 @@ class Books:
             out.append(v)
 
         for p in db.scalars(
-            select(Payment).options(selectinload(Payment.invoice)).where(Payment.business_id == bid, *dated(Payment.date))
+            select(Payment)
+            .options(selectinload(Payment.invoice))
+            .where(Payment.business_id == bid, *dated(Payment.date))
         ):
             money = self._cash_bank(p.account_id, p.mode)
             ref = p.invoice.number if p.invoice else p.reference
@@ -335,11 +359,15 @@ class Books:
         a = self.accounts[account_id]
         return {"account_id": a.id, "name": a.name, "amount": r2(amount)}
 
-    def _of(self, bal: dict[int, float], *, type_: str, exclude: tuple = (), subtypes: tuple | None = None) -> list[Account]:
+    def _of(
+        self, bal: dict[int, float], *, type_: str, exclude: tuple = (), subtypes: tuple | None = None
+    ) -> list[Account]:
         return sorted(
             (
-                a for a in self.accounts.values()
-                if a.type == type_ and a.system_key not in exclude
+                a
+                for a in self.accounts.values()
+                if a.type == type_
+                and a.system_key not in exclude
                 and (subtypes is None or a.subtype in subtypes)
                 and abs(bal.get(a.id, 0)) >= 0.005
             ),
@@ -390,15 +418,24 @@ class Books:
             else:
                 amount = bal.get(a.id, 0)
             if abs(amount) >= 0.005:
-                rows.append({
-                    "account_id": a.id, "name": a.name, "type": a.type,
-                    "debit": r2(amount) if amount > 0 else 0.0, "credit": r2(-amount) if amount < 0 else 0.0,
-                })
+                rows.append(
+                    {
+                        "account_id": a.id,
+                        "name": a.name,
+                        "type": a.type,
+                        "debit": r2(amount) if amount > 0 else 0.0,
+                        "credit": r2(-amount) if amount < 0 else 0.0,
+                    }
+                )
         debit, credit = r2(sum(r["debit"] for r in rows)), r2(sum(r["credit"] for r in rows))
         return {
-            "as_of": as_of, "rows": rows, "total_debit": debit, "total_credit": credit,
+            "as_of": as_of,
+            "rows": rows,
+            "total_debit": debit,
+            "total_credit": credit,
             "balanced": abs(debit - credit) < 0.01,
-            "closing_stock": self.stock_value(as_of), "opening_stock": self.stock_value(None),
+            "closing_stock": self.stock_value(as_of),
+            "opening_stock": self.stock_value(None),
         }
 
     def balance_sheet(self, as_of: date) -> dict:
@@ -421,17 +458,31 @@ class Books:
         assets = [
             {"group": "Cash & bank", "rows": cash_bank},
             {"group": "Sundry debtors", "rows": [self._named(c["ar"].id, debtors)] if debtors else []},
-            {"group": "Stock in hand", "rows": [{"account_id": None, "name": "Closing stock", "amount": closing_stock}] if closing_stock else []},
-            {"group": "Duties & taxes", "rows": [{"account_id": None, "name": "GST input credit", "amount": gst}] if gst > 0 else []},
+            {
+                "group": "Stock in hand",
+                "rows": [{"account_id": None, "name": "Closing stock", "amount": closing_stock}]
+                if closing_stock
+                else [],
+            },
+            {
+                "group": "Duties & taxes",
+                "rows": [{"account_id": None, "name": "GST input credit", "amount": gst}] if gst > 0 else [],
+            },
             {"group": "Other assets", "rows": other_assets},
         ]
         obe = r2(-bal.get(c["obe"].id, 0) + opening_stock)
         liabilities = [
-            {"group": "Capital", "rows": capital
+            {
+                "group": "Capital",
+                "rows": capital
                 + ([{"account_id": c["obe"].id, "name": "Opening balance equity", "amount": obe}] if obe else [])
-                + [{"account_id": None, "name": "Profit & loss account", "amount": profit}]},
+                + [{"account_id": None, "name": "Profit & loss account", "amount": profit}],
+            },
             {"group": "Sundry creditors", "rows": [self._named(c["ap"].id, creditors)] if creditors else []},
-            {"group": "Duties & taxes", "rows": [{"account_id": None, "name": "GST payable", "amount": -gst}] if gst < 0 else []},
+            {
+                "group": "Duties & taxes",
+                "rows": [{"account_id": None, "name": "GST payable", "amount": -gst}] if gst < 0 else [],
+            },
             {"group": "Other liabilities", "rows": other_liabilities},
         ]
         for side in (assets, liabilities):
@@ -462,20 +513,35 @@ class Books:
             running = r2(running + net)
             others = [self.accounts[l.account_id].name for l in v.lines if l.account_id != account_id]
             parties = {self._party_name(l.party_id) for l in mine if l.party_id}
-            entries.append({
-                "date": v.date, "kind": v.kind, "ref": v.ref, "narration": v.narration,
-                "against": ", ".join(dict.fromkeys(others)) or None, "party": ", ".join(sorted(parties)) or None,
-                "source": v.source, "source_id": v.source_id,
-                "debit": net if net > 0 else 0.0, "credit": -net if net < 0 else 0.0, "balance": running,
-            })
+            entries.append(
+                {
+                    "date": v.date,
+                    "kind": v.kind,
+                    "ref": v.ref,
+                    "narration": v.narration,
+                    "against": ", ".join(dict.fromkeys(others)) or None,
+                    "party": ", ".join(sorted(parties)) or None,
+                    "source": v.source,
+                    "source_id": v.source_id,
+                    "debit": net if net > 0 else 0.0,
+                    "credit": -net if net < 0 else 0.0,
+                    "balance": running,
+                }
+            )
         return {
             "account": {"id": account.id, "name": account.name, "type": account.type, "subtype": account.subtype},
-            "opening": opening, "entries": entries, "closing": running,
-            "total_debit": r2(sum(e["debit"] for e in entries)), "total_credit": r2(sum(e["credit"] for e in entries)),
+            "opening": opening,
+            "entries": entries,
+            "closing": running,
+            "total_debit": r2(sum(e["debit"] for e in entries)),
+            "total_credit": r2(sum(e["credit"] for e in entries)),
         }
 
     def cash_and_bank(self, date_from: date | None, date_to: date | None) -> dict:
-        money = sorted((a for a in self.accounts.values() if a.subtype in CASH_BANK), key=lambda a: (a.subtype != "cash", a.name.lower()))
+        money = sorted(
+            (a for a in self.accounts.values() if a.subtype in CASH_BANK),
+            key=lambda a: (a.subtype != "cash", a.name.lower()),
+        )
         money_ids = {a.id for a in money}
         period = self.vouchers(date_from, date_to)
         before = self.vouchers(None, date_from - timedelta(days=1)) if date_from else []
@@ -488,10 +554,17 @@ class Books:
             opening = opening_bal.get(a.id, 0) if date_from else a.opening_balance
             inflow = r2(sum(l.debit for l in lines))
             outflow = r2(sum(l.credit for l in lines))
-            summary.append({
-                "account_id": a.id, "name": a.name, "subtype": a.subtype, "opening": r2(opening),
-                "inflow": inflow, "outflow": outflow, "closing": r2(opening + inflow - outflow),
-            })
+            summary.append(
+                {
+                    "account_id": a.id,
+                    "name": a.name,
+                    "subtype": a.subtype,
+                    "opening": r2(opening),
+                    "inflow": inflow,
+                    "outflow": outflow,
+                    "closing": r2(opening + inflow - outflow),
+                }
+            )
 
         inflows: dict[str, float] = defaultdict(float)
         outflows: dict[str, float] = defaultdict(float)
@@ -508,17 +581,23 @@ class Books:
             elif v.kind == "Expense":
                 label = next(self.accounts[l.account_id].name for l in v.lines if l.account_id not in money_ids)
             else:
-                label = ", ".join(dict.fromkeys(self.accounts[l.account_id].name for l in v.lines if l.account_id not in money_ids))
+                label = ", ".join(
+                    dict.fromkeys(self.accounts[l.account_id].name for l in v.lines if l.account_id not in money_ids)
+                )
             (inflows if delta > 0 else outflows)[label] += abs(delta)
 
-        as_rows = lambda d: sorted(({"label": k, "amount": r2(x)} for k, x in d.items()), key=lambda r: -r["amount"])
+        def as_rows(d: dict) -> list[dict]:
+            return sorted(({"label": k, "amount": r2(x)} for k, x in d.items()), key=lambda r: -r["amount"])
+
         total_in, total_out = r2(sum(inflows.values())), r2(sum(outflows.values()))
         return {
             "accounts": summary,
             "opening": r2(sum(s["opening"] for s in summary)),
             "closing": r2(sum(s["closing"] for s in summary)),
-            "inflows": as_rows(inflows), "total_inflow": total_in,
-            "outflows": as_rows(outflows), "total_outflow": total_out,
+            "inflows": as_rows(inflows),
+            "total_inflow": total_in,
+            "outflows": as_rows(outflows),
+            "total_outflow": total_out,
             "net_change": r2(total_in - total_out),
         }
 
@@ -527,17 +606,27 @@ class Books:
         for v in self.vouchers(date_from, date_to):
             if kind and v.kind != kind:
                 continue
-            out.append({
-                "date": v.date, "kind": v.kind, "ref": v.ref, "narration": v.narration,
-                "source": v.source, "source_id": v.source_id,
-                "total": r2(sum(l.debit for l in v.lines)),
-                "lines": [
-                    {"account_id": l.account_id, "account": self.accounts[l.account_id].name,
-                     "party": self._party_name(l.party_id) if l.party_id else None,
-                     "debit": l.debit, "credit": l.credit}
-                    for l in sorted(v.lines, key=lambda l: l.credit > 0)  # debits first, like a printed voucher
-                ],
-            })
+            out.append(
+                {
+                    "date": v.date,
+                    "kind": v.kind,
+                    "ref": v.ref,
+                    "narration": v.narration,
+                    "source": v.source,
+                    "source_id": v.source_id,
+                    "total": r2(sum(l.debit for l in v.lines)),
+                    "lines": [
+                        {
+                            "account_id": l.account_id,
+                            "account": self.accounts[l.account_id].name,
+                            "party": self._party_name(l.party_id) if l.party_id else None,
+                            "debit": l.debit,
+                            "credit": l.credit,
+                        }
+                        for l in sorted(v.lines, key=lambda l: l.credit > 0)  # debits first, like a printed voucher
+                    ],
+                }
+            )
         return out
 
     def account_balances(self) -> dict[int, float]:

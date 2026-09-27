@@ -29,7 +29,7 @@ NEW_COLUMNS = {
 
 def _legacy_upgrade(engine: Engine) -> None:
     insp = inspect(engine)
-    with (engine.begin() if isinstance(engine, Engine) else _same(engine)) as conn:
+    with engine.begin() if isinstance(engine, Engine) else _same(engine) as conn:
         for table, columns in NEW_COLUMNS.items():
             if not insp.has_table(table):
                 continue
@@ -42,13 +42,17 @@ def _legacy_upgrade(engine: Engine) -> None:
 ALEMBIC_INI = Path(__file__).resolve().parent.parent / "alembic.ini"
 
 
-def run_migrations(engine: Engine) -> None:
+def run_migrations(engine: Engine) -> bool:
+    """Bring the schema up to date. Returns True if a database from before migrations was bridged."""
     from .db import Base
 
-    insp = inspect(engine)
-    pre_alembic = insp.has_table("users") and not insp.has_table("alembic_version")
     cfg = Config(str(ALEMBIC_INI))
     with engine.begin() as connection:
+        if connection.dialect.name == "postgresql":
+            # Several instances may start at once; only one migrates, the rest wait and then find nothing to do.
+            connection.execute(text("SELECT pg_advisory_xact_lock(7272727)"))
+        insp = inspect(connection)
+        pre_alembic = insp.has_table("users") and not insp.has_table("alembic_version")
         cfg.attributes["connection"] = connection
         if pre_alembic:
             # Tables from before Alembic: add what's missing, then record that the baseline is in place.
@@ -56,6 +60,7 @@ def run_migrations(engine: Engine) -> None:
             _legacy_upgrade(connection)
             command.stamp(cfg, "0001")
         command.upgrade(cfg, "head")
+    return pre_alembic
 
 
 class _same:

@@ -9,10 +9,10 @@ from ..db import get_db
 from ..models import Account, Business, Expense, Invoice, Item, Party, Payment
 from ..schemas import InvoiceSummary
 from ..security import get_business
-from ..services.permissions import guard
+from ..services.accounting import Books
 from ..services.gst import r2, split_tax
 from ..services.ledger import party_balances
-from ..services.accounting import Books
+from ..services.permissions import guard
 from .common import in_range, owned
 
 router = APIRouter(prefix="/reports", dependencies=[guard("reports")], tags=["reports"])
@@ -125,7 +125,9 @@ def gst_summary(
         return db.scalars(
             select(Invoice)
             .options(selectinload(Invoice.lines), selectinload(Invoice.party))
-            .where(Invoice.business_id == business.id, Invoice.type.in_(kinds), *in_range(Invoice.date, date_from, date_to))
+            .where(
+                Invoice.business_id == business.id, Invoice.type.in_(kinds), *in_range(Invoice.date, date_from, date_to)
+            )
         ).all()
 
     sales, purchases = load("sale", "credit_note"), load("purchase", "debit_note")
@@ -216,8 +218,13 @@ def stock_summary(business: Business = Depends(get_business), db: Session = Depe
     return {"items": rows, "total_value": r2(sum(r["value"] for r in rows))}
 
 
-AGING_BUCKETS = [("current", "Not due"), ("d1_30", "1–30 days"), ("d31_60", "31–60 days"),
-                 ("d61_90", "61–90 days"), ("d90", "90+ days")]
+AGING_BUCKETS = [
+    ("current", "Not due"),
+    ("d1_30", "1–30 days"),
+    ("d31_60", "31–60 days"),
+    ("d61_90", "61–90 days"),
+    ("d90", "90+ days"),
+]
 
 
 def _bucket(days_overdue: int) -> str:
@@ -264,19 +271,38 @@ def aging(kind: str = "receivable", business: Business = Depends(get_business), 
             days = (today - (inv.due_date or inv.date)).days
             buckets[_bucket(days)] += inv.balance_due
             oldest = max(oldest, days)
-            invoices.append({"id": inv.id, "number": inv.number, "date": inv.date, "due_date": inv.due_date,
-                             "balance_due": inv.balance_due, "days_overdue": max(days, 0)})
+            invoices.append(
+                {
+                    "id": inv.id,
+                    "number": inv.number,
+                    "date": inv.date,
+                    "due_date": inv.due_date,
+                    "balance_due": inv.balance_due,
+                    "days_overdue": max(days, 0),
+                }
+            )
         buckets = {k: r2(v) for k, v in buckets.items()}
         unallocated = r2(balance - sum(buckets.values()))
-        rows.append({
-            "party_id": party.id, "name": party.name, "phone": party.phone,
-            "last_reminded_at": party.last_reminded_at.isoformat() + "Z" if party.last_reminded_at else None,
-            "total": r2(balance), "unallocated": unallocated, "oldest_days": max(oldest, 0),
-            "overdue": r2(sum(v for k, v in buckets.items() if k != "current")),
-            **buckets, "invoices": invoices,
-        })
+        rows.append(
+            {
+                "party_id": party.id,
+                "name": party.name,
+                "phone": party.phone,
+                "last_reminded_at": party.last_reminded_at.isoformat() + "Z" if party.last_reminded_at else None,
+                "total": r2(balance),
+                "unallocated": unallocated,
+                "oldest_days": max(oldest, 0),
+                "overdue": r2(sum(v for k, v in buckets.items() if k != "current")),
+                **buckets,
+                "invoices": invoices,
+            }
+        )
         for k in totals:
             totals[k] += rows[-1]["total"] if k == "total" else rows[-1][k]
     rows.sort(key=lambda r: (-r["overdue"], -r["total"]))
-    return {"kind": "receivable" if receivable else "payable", "buckets": [{"key": k, "label": l} for k, l in AGING_BUCKETS],
-            "rows": rows, "totals": {k: r2(v) for k, v in totals.items()}}
+    return {
+        "kind": "receivable" if receivable else "payable",
+        "buckets": [{"key": k, "label": l} for k, l in AGING_BUCKETS],
+        "rows": rows,
+        "totals": {k: r2(v) for k, v in totals.items()},
+    }

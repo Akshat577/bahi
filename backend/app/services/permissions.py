@@ -10,22 +10,58 @@ from ..security import get_business
 READ, WRITE, FULL = 1, 2, 3  # FULL = write + delete
 LEVEL_NAME = {READ: "read", WRITE: "write", FULL: "full"}
 
-AREAS = ["masters", "sales", "purchases", "payments", "expenses", "accounting", "banking", "gst",
-         "reports", "audit", "settings", "team"]
+AREAS = [
+    "masters",
+    "sales",
+    "purchases",
+    "payments",
+    "expenses",
+    "accounting",
+    "banking",
+    "gst",
+    "reports",
+    "audit",
+    "settings",
+    "team",
+]
 
 ROLES: dict[str, dict[str, int]] = {
     "owner": {a: FULL for a in AREAS},
     "accountant": {
-        "masters": FULL, "sales": FULL, "purchases": FULL, "payments": FULL, "expenses": FULL,
-        "accounting": FULL, "banking": FULL, "gst": FULL, "reports": READ, "audit": READ, "settings": READ,
+        "masters": FULL,
+        "sales": FULL,
+        "purchases": FULL,
+        "payments": FULL,
+        "expenses": FULL,
+        "accounting": FULL,
+        "banking": FULL,
+        "gst": FULL,
+        "reports": READ,
+        "audit": READ,
+        "settings": READ,
     },
     # Billing staff: day-to-day entry, no deleting, no financial statements.
-    "staff": {"masters": WRITE, "sales": WRITE, "purchases": WRITE, "payments": WRITE, "expenses": WRITE,
-              "settings": READ},
+    "staff": {
+        "masters": WRITE,
+        "sales": WRITE,
+        "purchases": WRITE,
+        "payments": WRITE,
+        "expenses": WRITE,
+        "settings": READ,
+    },
     # The CA reviews everything and owns the accounting side: journals, bank reconciliation, GST.
     "ca": {
-        "masters": READ, "sales": READ, "purchases": READ, "payments": READ, "expenses": READ,
-        "accounting": FULL, "banking": FULL, "gst": FULL, "reports": READ, "audit": READ, "settings": READ,
+        "masters": READ,
+        "sales": READ,
+        "purchases": READ,
+        "payments": READ,
+        "expenses": READ,
+        "accounting": FULL,
+        "banking": FULL,
+        "gst": FULL,
+        "reports": READ,
+        "audit": READ,
+        "settings": READ,
     },
 }
 CAN_LOCK = {"owner", "ca"}
@@ -59,6 +95,7 @@ def permissions(role: str) -> dict[str, str]:
 
 # --- period lock ---
 
+
 def ensure_open(business: Business, *dates: date | None) -> None:
     """Refuse changes to anything dated inside the locked period."""
     lock = business.lock_date
@@ -66,10 +103,14 @@ def ensure_open(business: Business, *dates: date | None) -> None:
         return
     for d in dates:
         if d is not None and d <= lock:
-            raise HTTPException(423, f"Books are locked up to {lock:%d %b %Y}. Ask the owner or your CA to unlock them.")
+            raise HTTPException(
+                423, f"Books are locked up to {lock:%d %b %Y}. Ask the owner or your CA to unlock them."
+            )
 
 
 def ensure_opening_editable(business: Business, old: float, new: float) -> None:
     """Opening balances sit before every entry, so changing one rewrites locked periods too."""
     if business.lock_date is not None and round(old - new, 2) != 0:
-        raise HTTPException(423, f"Books are locked up to {business.lock_date:%d %b %Y}, so opening balances can't change.")
+        raise HTTPException(
+            423, f"Books are locked up to {business.lock_date:%d %b %Y}, so opening balances can't change."
+        )

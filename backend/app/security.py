@@ -1,7 +1,7 @@
 import hashlib
 import hmac
 import secrets
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import jwt
 from fastapi import Depends, HTTPException, Request, status
@@ -32,9 +32,10 @@ def verify_password(password: str, stored: str) -> bool:
     return hmac.compare_digest(digest.hex(), expected)
 
 
-def create_token(user_id: int) -> str:
-    exp = datetime.now(timezone.utc) + timedelta(hours=TOKEN_TTL_HOURS)
-    return jwt.encode({"sub": str(user_id), "exp": exp}, SECRET_KEY, algorithm="HS256")
+def create_token(user: User) -> str:
+    exp = datetime.now(UTC) + timedelta(hours=TOKEN_TTL_HOURS)
+    # "ver" ties the token to the user's current token_version; a password change bumps it.
+    return jwt.encode({"sub": str(user.id), "ver": user.token_version or 0, "exp": exp}, SECRET_KEY, algorithm="HS256")
 
 
 def get_current_user(
@@ -48,14 +49,12 @@ def get_current_user(
         user = db.get(User, int(payload["sub"]))
     except (jwt.PyJWTError, KeyError, ValueError):
         raise unauthorized
-    if user is None:
-        raise unauthorized
+    if user is None or payload.get("ver", 0) != (user.token_version or 0):
+        raise unauthorized  # unknown user, or a token from before the last password change
     return user
 
 
-def get_business(
-    request: Request, user: User = Depends(get_current_user), db: Session = Depends(get_db)
-) -> Business:
+def get_business(request: Request, user: User = Depends(get_current_user), db: Session = Depends(get_db)) -> Business:
     """The business this request acts on: the X-Business-Id header, else the user's own (or first) business."""
     stmt = select(Membership).where(Membership.user_id == user.id)
     wanted = request.headers.get("X-Business-Id", "")
