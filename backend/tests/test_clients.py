@@ -33,13 +33,32 @@ def test_ca_sees_every_client_with_figures(client):
     assert rows["Second Client"]["figures"]["cash_bank"] == 0 and rows["Second Client"]["members"] == 2
 
 
-def test_staff_sees_no_figures(client):
-    staff = _member(client, "staff")
-    row = next(r for r in staff.get("/api/clients").json()["clients"] if r["role"] == "staff")
-    assert row["figures"] is None
+def test_only_chartered_accountants_get_the_page(client):
+    """Owners, accountants and staff are refused, even calling the API directly."""
+    for who in (client, _member(client, "accountant"), _member(client, "staff")):
+        assert who.get("/api/clients").status_code == 403
+        body = {"business_name": "X", "owner_name": "Y", "owner_email": f"n-{os.urandom(3).hex()}@x.com"}
+        assert who.post("/api/clients", json=body).status_code == 403
+
+
+def test_ca_sees_only_businesses_where_they_are_the_ca(client):
+    ca = _member(client, "ca")
+    ca.headers.pop("X-Business-Id")
+    # Another business they work on in a different role is not a client.
+    own = TestClient(app)
+    email = f"firm-{os.urandom(3).hex()}@x.com"
+    r = own.post(
+        "/api/auth/register", json={"name": "F", "email": email, "password": "secret123", "business_name": "My Firm"}
+    )
+    ca_email = ca.get("/api/auth/me").json()["user"]["email"]
+    own.headers["Authorization"] = f"Bearer {r.json()['access_token']}"
+    own.post("/api/team", json={"name": "C", "email": ca_email, "role": "accountant"}).raise_for_status()
+    names = [row["name"] for row in ca.get("/api/clients").json()["clients"]]
+    assert names == ["B"]
 
 
 def test_add_client_creates_owner_login_with_ca_on_team(client):
+    client = _member(client, "ca")
     email = f"new-{os.urandom(3).hex()}@x.com"
     r = client.post(
         "/api/clients",
@@ -48,7 +67,6 @@ def test_add_client_creates_owner_login_with_ca_on_team(client):
             "owner_name": "Nita",
             "owner_email": email,
             "gstin": "27AAPFU0939F1ZV",
-            "my_role": "ca",
         },
     ).json()
     owner = _login(email, r["temporary_password"])

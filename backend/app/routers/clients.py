@@ -1,8 +1,11 @@
-"""The CA's view across every business they work on, and onboarding a new client."""
+"""The CA's view across their client businesses, and onboarding a new client.
+
+Only for chartered accountants: someone who is a CA on at least one business. They see only the businesses
+where they are the CA; owners, accountants and staff get a 403 even if they call the API directly.
+"""
 
 import secrets
 from datetime import date, timedelta
-from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
@@ -16,7 +19,7 @@ from ..services.accounting import ensure_chart, money_balances
 from ..services.audit import record
 from ..services.gstr import valid_gstin
 from ..services.ledger import party_balances
-from ..services.permissions import READ, ROLE_LABEL, ROLES
+from ..services.permissions import ROLE_LABEL
 from ..services.ratelimit import REGISTER
 from ..services.states import state_for_code
 
@@ -72,14 +75,26 @@ def _figures(db: Session, business: Business, today: date) -> dict:
     }
 
 
+def ca_memberships(user: User, db: Session) -> list[Membership]:
+    """The businesses where this user is the CA. None at all means the Clients page isn't for them."""
+    found = list(
+        db.scalars(
+            select(Membership)
+            .options(selectinload(Membership.business))
+            .where(Membership.user_id == user.id, Membership.role == "ca")
+        )
+    )
+    if not found:
+        raise HTTPException(403, "The Clients page is only for chartered accountants")
+    return found
+
+
 @router.get("")
 def overview(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     today = date.today()
     _, last, _ = _month_bounds(today)
     rows = []
-    for m in db.scalars(
-        select(Membership).options(selectinload(Membership.business)).where(Membership.user_id == user.id)
-    ):
+    for m in ca_memberships(user, db):
         b = m.business
         row = {
             "id": b.id,
@@ -91,13 +106,10 @@ def overview(user: User = Depends(get_current_user), db: Session = Depends(get_d
             "lock_date": b.lock_date,
             "last_activity": db.scalar(select(func.max(AuditLog.created_at)).where(AuditLog.business_id == b.id)),
             "members": db.scalar(select(func.count()).where(Membership.business_id == b.id)),
-            "figures": None,
+            "figures": _figures(db, b, today),
         }
         if row["last_activity"]:
             row["last_activity"] = row["last_activity"].isoformat() + "Z"
-        # Financial figures only for roles that may see reports there (not billing staff).
-        if ROLES.get(m.role, {}).get("reports", 0) >= READ:
-            row["figures"] = _figures(db, b, today)
         rows.append(row)
     rows.sort(key=lambda r: r["name"].lower())
     return {"clients": rows, "last_month": last.strftime("%b %Y")}
@@ -110,7 +122,6 @@ class ClientIn(BaseModel):
     gstin: str | None = Field(default=None, max_length=15)
     state: str | None = None
     phone: str | None = None
-    my_role: Literal["ca", "accountant"] = "ca"
 
 
 @router.post("", status_code=201)
@@ -120,6 +131,7 @@ def add_client(data: ClientIn, user: User = Depends(get_current_user), db: Sessi
     The client owns the business; you get a temporary password to hand them. A client who already uses Bahi
     adds you from their Team page instead, so nobody gains access to an existing account this way.
     """
+    ca_memberships(user, db)
     REGISTER.hit(f"user:{user.id}")
     email = data.owner_email.strip().lower()
     if db.scalar(select(User.id).where(User.email == email)):
@@ -140,7 +152,7 @@ def add_client(data: ClientIn, user: User = Depends(get_current_user), db: Sessi
     db.flush()
     business = owner.business
     db.add(Membership(user_id=owner.id, business_id=business.id, role="owner"))
-    mine = Membership(user_id=user.id, business_id=business.id, role=data.my_role)
+    mine = Membership(user_id=user.id, business_id=business.id, role="ca")
     db.add(mine)
     ensure_chart(db, business)
     business.actor = user

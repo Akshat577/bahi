@@ -44,6 +44,19 @@ function RequireArea({ area, children }: { area: Area; children: ReactNode }) {
   );
 }
 
+/** The Clients page is only for chartered accountants (the server refuses everyone else too). */
+function RequireCa({ children }: { children: ReactNode }) {
+  const { me } = useAuth();
+  if (me?.businesses.some((b) => b.role === "ca")) return children;
+  return (
+    <div className="mx-auto max-w-md py-20 text-center">
+      <ShieldOff className="mx-auto size-10 text-slate-300" />
+      <h1 className="mt-4 text-lg font-semibold text-slate-900">This page is for chartered accountants</h1>
+      <p className="mt-1 text-sm text-slate-500">It lists the client businesses where you are the CA. Business owners add their CA from Team.</p>
+    </div>
+  );
+}
+
 function RequireAuth({ children }: { children: ReactNode }) {
   const { user, loading } = useAuth();
   const location = useLocation();
@@ -86,7 +99,7 @@ export default function App() {
         <Route path="gst" element={<RequireArea area="gst"><Gst /></RequireArea>} />
         <Route path="reports" element={<RequireArea area="reports"><Reports /></RequireArea>} />
         <Route path="tally" element={<RequireArea area="reports"><Tally /></RequireArea>} />
-        <Route path="clients" element={<Clients />} />
+        <Route path="clients" element={<RequireCa><Clients /></RequireCa>} />
         <Route path="audit" element={<RequireArea area="audit"><AuditLog /></RequireArea>} />
         <Route path="settings" element={<SettingsPage />} />
         <Route path="team" element={<RequireArea area="team"><Team /></RequireArea>} />

@@ -16,7 +16,7 @@ interface Client {
   lock_date: string | null; last_activity: string | null; members: number; figures: Figures | null;
 }
 
-const EMPTY = { business_name: "", owner_name: "", owner_email: "", gstin: "", state: "", phone: "", my_role: "ca" };
+const EMPTY = { business_name: "", owner_name: "", owner_email: "", gstin: "", state: "", phone: "" };
 
 function AddClient({ open, onClose, onAdded }: { open: boolean; onClose: () => void; onAdded: () => void }) {
   const [form, setForm] = useState(EMPTY);
@@ -56,7 +56,7 @@ function AddClient({ open, onClose, onAdded }: { open: boolean; onClose: () => v
     return (
       <Modal open={open} onClose={close} title="Client added" footer={<Button onClick={close}>Done</Button>}>
         <p className="text-sm text-slate-600">
-          The client owns this business; you're on their team. Send them these login details privately. The password is shown only once and they should change it in Settings.
+          The client owns this business; you're on their team as their CA. Send them these login details privately. The password is shown only once and they should change it in Settings.
         </p>
         <div className="mt-4 space-y-1 rounded-lg bg-slate-50 p-4 font-mono text-sm">
           <p>Email: {made.email}</p>
@@ -87,12 +87,6 @@ function AddClient({ open, onClose, onAdded }: { open: boolean; onClose: () => v
             </Select>
           </Field>
           <Field label="Phone"><Input value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} /></Field>
-          <Field label="Your role there">
-            <Select value={form.my_role} onChange={(e) => setForm({ ...form, my_role: e.target.value })}>
-              <option value="ca">Chartered Accountant</option>
-              <option value="accountant">Accountant (keeps their books)</option>
-            </Select>
-          </Field>
         </div>
         <button type="submit" hidden />
         <ErrorNote message={error} />
@@ -107,7 +101,7 @@ export default function Clients() {
   const [adding, setAdding] = useState(false);
   const [search, setSearch] = useState("");
   const { data, error, loading, reload } = useFetch(() => api<{ clients: Client[]; last_month: string }>("/clients"));
-  const rows = (data?.clients ?? []).filter((c) => matchesSearch(search, c.name, c.gstin, c.state, c.role_label));
+  const rows = (data?.clients ?? []).filter((c) => matchesSearch(search, c.name, c.gstin, c.state));
   const withFigures = rows.filter((c) => c.figures);
   const total = (k: keyof Figures) => withFigures.reduce((s, c) => s + Number(c.figures![k]), 0);
 
@@ -135,7 +129,7 @@ export default function Clients() {
           <Table>
             <thead>
               <tr>
-                <th>Client</th><th>Your role</th><th className="text-right">Receivable</th><th className="text-right">Overdue</th>
+                <th>Client</th><th className="text-right">Receivable</th><th className="text-right">Overdue</th>
                 <th className="text-right">Payable</th><th className="text-right">Cash &amp; bank</th><th>Bank</th><th>GST {data?.last_month}</th><th>Books locked to</th><th>Last entry</th>
               </tr>
             </thead>
@@ -149,7 +143,6 @@ export default function Clients() {
                       {c.id === business?.id && <span className="ml-2 text-xs text-brand-700">(open)</span>}
                       <span className="block text-xs text-slate-400">{c.gstin ?? "No GSTIN"}{c.state ? ` · ${c.state.replace(/^\d+-/, "")}` : ""}</span>
                     </td>
-                    <td className="text-slate-600">{c.role_label}</td>
                     {f ? (
                       <>
                         <td className="text-right">{inr(f.receivable)}</td>

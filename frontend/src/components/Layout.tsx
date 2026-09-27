@@ -78,9 +78,9 @@ export default function Layout() {
   const [open, setOpen] = useState(false);
   const { pathname } = useLocation();
   const navigate = useNavigate();
-  // The Clients page matters to anyone working across businesses, a CA above all.
-  const multi = !!me && (me.businesses.length > 1 || me.businesses.some((b) => b.role === "ca"));
-  const nav = NAV.map((g) => ({ ...g, items: g.items.filter((i) => (!i.area || can(i.area)) && (!i.clients || multi)) })).filter((g) => g.items.length);
+  // Clients is a chartered accountant's page: only shown to someone who is the CA on some business.
+  const isCa = !!me?.businesses.some((b) => b.role === "ca");
+  const nav = NAV.map((g) => ({ ...g, items: g.items.filter((i) => (!i.area || can(i.area)) && (!i.clients || isCa)) })).filter((g) => g.items.length);
 
   const sidebar = (
     <nav className="flex h-full flex-col bg-slate-900 text-slate-300">

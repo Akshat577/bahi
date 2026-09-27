@@ -103,7 +103,7 @@ cd backend && .venv/bin/alembic revision --autogenerate -m "what changed"
 | Accounts | Chart of accounts, multiple cash & bank accounts with opening balances, manual journal vouchers |
 | Reports | Profit & loss (trading + P&L), balance sheet, trial balance, cash & bank statement with cash-flow summary, day book, ledger for any account, GST summary, stock value |
 | Tally | TallyPrime XML export (masters with openings and GST details, then vouchers with bill-wise references), ledger name/group mapping, and a PowerShell connector that pushes straight into TallyPrime on port 9000 |
-| Clients | One dashboard for everyone working across businesses (CAs): receivables, overdue, cash & bank, bank lines to review, GST status and lock date per client, plus adding a new client with their own login |
+| Clients | For chartered accountants only (anyone who is the CA on a business): one dashboard across the businesses where they're the CA, with receivables, overdue, cash & bank, bank lines to review, GST status and lock date per client, plus adding a new client with their own login |
 | Audit Log | Every create, edit and delete with who, when and a field-by-field before/after. Also shown as a History panel on each invoice and party |
 
 ## Layout
