@@ -26,6 +26,21 @@ GEMINI_MODEL=gemini-2.5-flash
 Without a key everything else works: CSV/Excel statements are read directly, and suggestions come from your
 booking history, party names and bank rules.
 
+## Deploy (free, on Render)
+
+The repo is ready for [Render](https://render.com)'s free plan: one Docker service that runs the API and serves the web app.
+
+1. Sign up at render.com with GitHub, and give Render access to this repo.
+2. **New → Blueprint** → pick `Akshat577/bahi`. Render reads `render.yaml`.
+3. Paste your Gemini key when asked for `GEMINI_API_KEY` (leave it empty to keep AI off), then **Apply**.
+4. The first build takes about 5 minutes. Your link is `https://bahi-XXXX.onrender.com`.
+
+Every push to `main` redeploys. On the free plan:
+- The service sleeps after 15 minutes without visitors; the next visit takes about a minute to wake it.
+- The database is a file inside the container, so it **resets on every restart or deploy**. The demo
+  business is re-created on each start, so the demo logins always work. Anything visitors add is temporary.
+  For data that lasts, add a Postgres database (Render has a free one for 30 days) and set `DATABASE_URL`.
+
 ## What's in it
 
 | Area | What it does |

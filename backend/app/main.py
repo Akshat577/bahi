@@ -1,7 +1,11 @@
-from fastapi import APIRouter, FastAPI
+from pathlib import Path
+
+from fastapi import APIRouter, FastAPI, HTTPException
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
 
-from .config import CORS_ORIGINS
+from .config import CORS_ORIGINS, FRONTEND_DIST
 from .db import Base, SessionLocal, engine
 from .migrate import upgrade
 from .services.accounting import backfill
@@ -33,3 +37,19 @@ def health():
 
 api.include_router(reports.public)
 app.include_router(api)
+
+
+# In production the same server hosts the React app. Unknown paths return index.html so client-side
+# routes like /app/banking work on refresh; unknown /api paths stay 404.
+if FRONTEND_DIST and Path(FRONTEND_DIST, "index.html").is_file():
+    _dist = Path(FRONTEND_DIST).resolve()
+    app.mount("/assets", StaticFiles(directory=_dist / "assets"), name="assets")
+
+    @app.get("/{path:path}", include_in_schema=False)
+    def web_app(path: str):
+        if path.startswith("api/"):
+            raise HTTPException(404, "Not found")
+        file = (_dist / path).resolve()
+        if path and file.is_file() and _dist in file.parents:
+            return FileResponse(file)
+        return FileResponse(_dist / "index.html")

@@ -11,15 +11,19 @@ export class ApiError extends Error {
   }
 }
 
+// Fallback when the browser blocks storage (e.g. third-party iframes): the session lasts until reload.
+let memoryToken: string | null = null;
+
 export function getToken(): string | null {
   try {
-    return localStorage.getItem(TOKEN_KEY);
+    return localStorage.getItem(TOKEN_KEY) ?? memoryToken;
   } catch {
-    return null;
+    return memoryToken;
   }
 }
 
 export function setToken(token: string | null) {
+  memoryToken = token;
   try {
     if (token) localStorage.setItem(TOKEN_KEY, token);
     else localStorage.removeItem(TOKEN_KEY);

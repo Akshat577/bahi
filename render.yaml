@@ -1,0 +1,19 @@
+# Render blueprint: render.com → New → Blueprint → pick this repo. Free plan, one Docker web service.
+services:
+  - type: web
+    name: bahi
+    runtime: docker
+    plan: free
+    region: singapore
+    branch: main
+    autoDeploy: true
+    healthCheckPath: /api/health
+    envVars:
+      - key: PORT
+        value: "10000"
+      - key: SECRET_KEY
+        generateValue: true   # random, created by Render once
+      - key: GEMINI_API_KEY
+        sync: false           # Render asks for it during setup; never stored in the repo
+      - key: GEMINI_MODEL
+        value: gemini-2.5-flash
