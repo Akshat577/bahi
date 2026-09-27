@@ -8,6 +8,7 @@ import { useAuth } from "../lib/auth";
 import { useFetch } from "../lib/hooks";
 import { fmtDate } from "../lib/format";
 import type { Area } from "../lib/types";
+import ErrorBoundary from "./ErrorBoundary";
 import Logo from "./Logo";
 import { cx } from "./ui";
 
@@ -176,7 +177,10 @@ export default function Layout() {
       {user && !user.email_verified && <VerifyBanner />}
       <main className="mx-auto max-w-7xl px-4 py-6 lg:px-8">
         {/* Re-mount pages when the business changes so nothing shows the previous business's data. */}
-        <Outlet key={business?.id} />
+        {/* A crash on one page shows a message there, and moving to another page clears it. */}
+        <ErrorBoundary key={pathname}>
+          <Outlet key={business?.id} />
+        </ErrorBoundary>
       </main>
     </div>
   );

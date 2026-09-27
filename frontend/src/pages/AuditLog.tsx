@@ -1,7 +1,7 @@
 import { ChevronDown, ChevronRight, Download, History, Search, X } from "lucide-react";
 import { Fragment, useEffect, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { ACTION_LABEL, ChangeTable, entityLink, ENTITY_LABEL, fieldLabel, fmtWhen, formatValue, summarize } from "../components/audit";
+import { ACTION_LABEL, ChangeTable, entityLabel, entityLink, fieldLabel, fmtWhen, formatValue, summarize } from "../components/audit";
 import { Badge, Button, Card, Empty, ErrorNote, Input, PageHeader, Select, Spinner, Table } from "../components/ui";
 import { api } from "../lib/api";
 import { addDays, downloadCsv } from "../lib/format";
@@ -22,6 +22,7 @@ const TYPE_FILTERS = [
   { value: "journal", label: "Journal vouchers" },
   { value: "account", label: "Accounts" },
   { value: "business", label: "Business settings" },
+  { value: "member", label: "Team members" },
 ];
 
 /** Local calendar day → the UTC instant it starts at, so filters match what the user sees. */
@@ -83,7 +84,7 @@ export default function AuditLog() {
       ["When", "User", "Action", "Record type", "Record", "Field", "Before", "After"],
       ...items.flatMap((e) =>
         Object.entries(e.changes).map(([f, [b, a]]) => [
-          fmtWhen(e.created_at), e.user_name, ACTION_LABEL[e.action], ENTITY_LABEL[e.entity_type], e.label, fieldLabel(f),
+          fmtWhen(e.created_at), e.user_name, ACTION_LABEL[e.action] ?? e.action, entityLabel(e.entity_type), e.label, fieldLabel(f),
           Array.isArray(b) ? b.join("; ") : formatValue(f, b), Array.isArray(a) ? a.join("; ") : formatValue(f, a),
         ]),
       ),
@@ -99,7 +100,7 @@ export default function AuditLog() {
 
       {entityId && (
         <div className="mb-4 flex items-center gap-2 rounded-lg bg-brand-50 px-3 py-2 text-sm text-brand-900">
-          Showing history of one {ENTITY_LABEL[type as AuditEntry["entity_type"]]?.toLowerCase() ?? "record"}.
+          Showing history of one {type ? entityLabel(type).toLowerCase() : "record"}.
           <button className="inline-flex items-center gap-1 font-medium text-brand-700 hover:underline" onClick={() => { params.delete("id"); params.delete("type"); setParams(params); setType(""); }}>
             <X className="size-3.5" /> Show everything
           </button>
@@ -144,7 +145,7 @@ export default function AuditLog() {
                       <td className="whitespace-nowrap">{e.user_name}</td>
                       <td><Badge tone={e.action}>{ACTION_LABEL[e.action]}</Badge></td>
                       <td>
-                        <p className="text-xs text-slate-500">{ENTITY_LABEL[e.entity_type]}</p>
+                        <p className="text-xs text-slate-500">{entityLabel(e.entity_type)}</p>
                         {link ? (
                           <Link to={link} onClick={(ev) => ev.stopPropagation()} className="font-medium text-brand-700 hover:underline">{e.label}</Link>
                         ) : (

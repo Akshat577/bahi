@@ -152,7 +152,7 @@ export interface AuditEntry {
   created_at: string;
   user_name: string;
   action: "create" | "update" | "delete";
-  entity_type: "party" | "item" | "sale" | "purchase" | "estimate" | "credit_note" | "debit_note" | "payment" | "expense" | "business" | "account" | "journal";
+  entity_type: "party" | "item" | "sale" | "purchase" | "estimate" | "credit_note" | "debit_note" | "payment" | "expense" | "business" | "account" | "journal" | "member";
   entity_id: number;
   label: string;
   /** field → [before, after] */
