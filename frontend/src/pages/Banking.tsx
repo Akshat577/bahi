@@ -38,7 +38,7 @@ function ready(d: Draft) {
 }
 
 function upload(accountId: string, file: File) {
-  return uploadFile<{ imported: number; duplicates: number; matched: number; suggested: Record<string, number>; read_with_ai: boolean; ai_available: boolean }>(
+  return uploadFile<{ imported: number; duplicates: number; matched: number; suggested: Record<string, number>; read_with_ai: boolean; ai_available: boolean; warnings: string[] }>(
     "/bank/import", file, { account_id: accountId },
   );
 }
@@ -142,8 +142,9 @@ export default function Banking() {
       setNotice(
         `Imported ${r.imported} lines${r.duplicates ? ` (${r.duplicates} already imported were skipped)` : ""}. ` +
         `${r.matched} matched to existing entries; suggestions: ${s.history} learned, ${s.party} by party name, ${s.rule} by bank rules, ${s.ai} by AI.` +
-        (r.read_with_ai ? " The file was read with AI; check dates and amounts." : ""),
+        (r.read_with_ai ? " The file was read with AI and checked against the printed running balance." : ""),
       );
+      if (r.warnings.length) setError(`Checked against the running balance: ${r.warnings.join(" · ")}`);
     });
     if (fileRef.current) fileRef.current.value = "";
   };
@@ -160,8 +161,10 @@ export default function Banking() {
             <Select className="w-auto min-w-52" value={accountId} onChange={(e) => { setAccountId(e.target.value); setSelected(new Set()); }} aria-label="Account">
               {money.data?.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
             </Select>
-            <input ref={fileRef} type="file" accept=".csv,.xlsx,.pdf,.txt" hidden onChange={(e) => onFile(e.target.files?.[0])} />
-            <Button onClick={() => fileRef.current?.click()} loading={busy && !matching} disabled={!accountId}><FileUp className="size-4" /> Import statement</Button>
+            <input ref={fileRef} type="file" accept=".csv,.xls,.xlsx,.pdf,.txt" hidden onChange={(e) => onFile(e.target.files?.[0])} />
+            <Button onClick={() => fileRef.current?.click()} loading={busy && !matching} disabled={!accountId} title="CSV, Excel or PDF. Long PDFs take a minute or two to read.">
+              <FileUp className="size-4" /> {busy && !matching ? "Reading statement…" : "Import statement"}
+            </Button>
           </>
         }
       />

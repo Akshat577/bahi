@@ -9,7 +9,9 @@ import csv
 import hashlib
 import io
 import re
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
+from html.parser import HTMLParser
 from datetime import date, datetime
 
 from . import ai
@@ -148,12 +150,95 @@ def _table(rows: list[list], source: str) -> Parsed | None:
             if balance is not None:
                 closing = balance
         if out:
-            return Parsed(out, source, closing)
+            return Parsed(out, source, closing, warnings=check_balances(out, None))
     return None
 
 
+PAGES_PER_CHUNK = 8  # a few pages per AI call: a year's statement in one call overflows the model's answer
+MAX_PAGES = 200
+
+
+def _pdf_chunks(content: bytes) -> list[bytes]:
+    from pypdf import PdfReader, PdfWriter
+    from pypdf.errors import PdfReadError
+
+    try:
+        reader = PdfReader(io.BytesIO(content))
+        if reader.is_encrypted and not reader.decrypt(""):
+            raise ImportError_("This PDF is password-protected. Open it with the password, save or print a copy "
+                               "without one, and upload that (or download the Excel/CSV statement instead).")
+        pages = len(reader.pages)
+    except PdfReadError:
+        return [content]  # can't split it; let the AI try the file whole
+    if pages > MAX_PAGES:
+        raise ImportError_(f"This statement has {pages} pages. Upload up to {MAX_PAGES} pages at a time (e.g. a quarter).")
+    if pages <= PAGES_PER_CHUNK:
+        return [content]
+    chunks = []
+    for start in range(0, pages, PAGES_PER_CHUNK):
+        writer = PdfWriter()
+        for page in reader.pages[start:start + PAGES_PER_CHUNK]:
+            writer.add_page(page)
+        buf = io.BytesIO()
+        writer.write(buf)
+        chunks.append(buf.getvalue())
+    return chunks
+
+
+_MONEY = re.compile(r"(?<![\d.])\d{1,3}(?:,\d{2,3})*\.\d{2}(?!\d)|(?<![\d.,])\d+\.\d{2}(?!\d)")
+
+
+def printed_amounts(content: bytes) -> set[float] | None:
+    """Every money figure in a PDF's text layer, or None for scanned PDFs (no text to check against)."""
+    from pypdf import PdfReader
+
+    try:
+        text = "\n".join((p.extract_text() or "") for p in PdfReader(io.BytesIO(content)).pages)
+    except Exception:
+        return None
+    found = {round(float(m.replace(",", "")), 2) for m in _MONEY.findall(text)}
+    return found or None
+
+
+def check_balances(rows: list[Row], opening: float | None, printed: set[float] | None = None) -> list[str]:
+    """Walk the printed running balance and catch misread figures. Returns notes for the user.
+
+    An amount is only changed when there's evidence: a flipped sign (same figure, wrong direction), or the
+    PDF's own text contains the balance-change figure but not the amount that was read. Otherwise the row is
+    left as read and flagged. A wrong amount in the books is worse than a row to double-check.
+    """
+    notes, prev = [], opening
+    for row in rows:
+        if prev is not None and row.balance is not None and abs(prev + row.amount - row.balance) > 0.01:
+            label = f'{row.date:%d %b %Y} "{row.description[:40]}"'
+            change = round(row.balance - prev, 2)
+            if abs(change + row.amount) <= 0.01:
+                row.amount = change  # right figure, wrong direction
+            elif printed is not None and abs(row.amount) in printed and abs(change) not in printed:
+                pass  # the amount is printed as read; a balance was misread, the books are unaffected
+            elif printed is not None and abs(change) in printed and abs(row.amount) not in printed:
+                notes.append(f"Corrected {label}: read as {abs(row.amount):,.2f}, the statement shows {abs(change):,.2f}.")
+                row.amount = change
+            else:
+                notes.append(f"Check {label}: amount {row.amount:,.2f}, but the balance changed by {change:,.2f}.")
+        if row.balance is not None:
+            prev = row.balance
+        elif prev is not None:
+            prev = round(prev + row.amount, 2)
+    return notes
+
+
 def _from_ai(content: bytes, mime: str, source: str) -> Parsed:
-    data = ai.extract_statement(content, mime)
+    if not ai.available():
+        ai.extract_statement(content, mime)  # raises the "add GEMINI_API_KEY" message
+    if mime == "application/pdf":
+        chunks = _pdf_chunks(content)
+        with ThreadPoolExecutor(max_workers=2) as pool:  # gentler on rate limits than one call per chunk at once
+            parts = list(pool.map(lambda c: ai.extract_statement(c, mime), chunks))
+        data = {"opening_balance": parts[0].get("opening_balance"), "closing_balance": parts[-1].get("closing_balance"),
+                "transactions": [t for p in parts for t in p.get("transactions", [])]}
+    else:
+        data = ai.extract_statement(content, mime)
     rows = []
     for t in data.get("transactions", []):
         d = parse_date(t.get("date"))
@@ -164,7 +249,84 @@ def _from_ai(content: bytes, mime: str, source: str) -> Parsed:
                         (t.get("reference") or None), t.get("balance")))
     if not rows:
         raise ImportError_("No transactions were found in this file.")
-    return Parsed(rows, source, data.get("closing_balance") or (rows[-1].balance if rows else None), used_ai=True)
+    printed = printed_amounts(content) if mime == "application/pdf" else None
+    warnings = check_balances(rows, data.get("opening_balance"), printed)
+    return Parsed(rows, source, data.get("closing_balance") or rows[-1].balance, used_ai=True, warnings=warnings)
+
+
+def _csv(content: bytes) -> Parsed:
+    text = content.decode("utf-8-sig", "replace")
+    try:
+        dialect = csv.Sniffer().sniff(text[:5000], delimiters=",;\t|")
+    except csv.Error:
+        dialect = csv.excel
+    parsed = _table(list(csv.reader(io.StringIO(text), dialect)), "csv")
+    return parsed or _from_ai(content, "text/csv", "csv")
+
+
+class _HtmlTable(HTMLParser):
+    """Rows of every <table> in an HTML page. Some banks save statements as HTML with an .xls name."""
+
+    def __init__(self):
+        super().__init__()
+        self.rows: list[list[str]] = []
+        self._row: list[str] | None = None
+        self._cell: list[str] | None = None
+
+    def handle_starttag(self, tag, attrs):
+        if tag == "tr":
+            self._row = []
+        elif tag in ("td", "th") and self._row is not None:
+            self._cell = []
+
+    def handle_endtag(self, tag):
+        if tag in ("td", "th") and self._row is not None and self._cell is not None:
+            self._row.append(" ".join("".join(self._cell).split()))
+            self._cell = None
+        elif tag == "tr" and self._row is not None:
+            self.rows.append(self._row)
+            self._row = None
+
+    def handle_data(self, data):
+        if self._cell is not None:
+            self._cell.append(data)
+
+
+def spreadsheet_rows(content: bytes) -> list[list]:
+    """Cells of an Excel export, decided by what the file really is rather than its extension."""
+    if content.startswith(b"\xd0\xcf\x11\xe0"):  # old binary .xls (what HDFC and others export)
+        import xlrd
+
+        try:
+            book = xlrd.open_workbook(file_contents=content)
+        except xlrd.XLRDError as e:
+            raise ImportError_("This .xls file couldn't be read. Open it in Excel and save as .xlsx or .csv.") from e
+        rows = []
+        for sheet in book.sheets():
+            for r in range(sheet.nrows):
+                row = []
+                for cell in sheet.row(r):
+                    if cell.ctype == xlrd.XL_CELL_DATE:
+                        row.append(xlrd.xldate_as_datetime(cell.value, book.datemode))
+                    else:
+                        row.append(cell.value)
+                rows.append(row)
+        return rows
+    if content.startswith(b"PK"):  # .xlsx, sometimes saved with an .xls name
+        from openpyxl import load_workbook
+
+        wb = load_workbook(io.BytesIO(content), read_only=True, data_only=True)
+        return [list(r) for ws in wb.worksheets for r in ws.iter_rows(values_only=True)]
+    text = content.decode("utf-8-sig", "replace")
+    if "<table" in text.lower():
+        parser = _HtmlTable()
+        parser.feed(text)
+        return parser.rows
+    try:
+        dialect = csv.Sniffer().sniff(text[:5000], delimiters=",;\t|")
+    except csv.Error:
+        dialect = csv.excel
+    return list(csv.reader(io.StringIO(text), dialect))
 
 
 def parse(filename: str, content: bytes) -> Parsed:
@@ -172,25 +334,14 @@ def parse(filename: str, content: bytes) -> Parsed:
     try:
         if name.endswith(".pdf"):
             return _from_ai(content, "application/pdf", "pdf")
-        if name.endswith((".xlsx", ".xlsm")):
-            from openpyxl import load_workbook
-
-            wb = load_workbook(io.BytesIO(content), read_only=True, data_only=True)
-            rows = [list(r) for ws in wb.worksheets for r in ws.iter_rows(values_only=True)]
+        if name.endswith((".xlsx", ".xlsm", ".xls")):
+            rows = spreadsheet_rows(content)
             parsed = _table(rows, "xlsx")
             text = "\n".join(",".join("" if c is None else str(c) for c in r) for r in rows)
             return parsed or _from_ai(text.encode(), "text/csv", "xlsx")
         if name.endswith((".csv", ".txt")):
-            text = content.decode("utf-8-sig", "replace")
-            try:
-                dialect = csv.Sniffer().sniff(text[:5000], delimiters=",;\t|")
-            except csv.Error:
-                dialect = csv.excel
-            parsed = _table(list(csv.reader(io.StringIO(text), dialect)), "csv")
-            return parsed or _from_ai(content, "text/csv", "csv")
-        if name.endswith(".xls"):
-            raise ImportError_("Old .xls files aren't supported. Open it in Excel and save as .xlsx or .csv.")
-        raise ImportError_("Upload a CSV, Excel (.xlsx) or PDF statement.")
+            return _csv(content)
+        raise ImportError_("Upload a CSV, Excel (.xls or .xlsx) or PDF statement.")
     except ai.AIError as e:
         raise ImportError_(str(e)) from e
 

@@ -3,6 +3,7 @@
 import functools
 import json
 import logging
+import time
 
 from pydantic import BaseModel
 
@@ -43,6 +44,26 @@ def _generate(contents: list, schema, thinking: bool = True):
     )
     client = _client()
     busy = False
+    # When every model is busy, wait and go round again: overload spikes usually pass within seconds.
+    for attempt, pause in enumerate(RETRY_PAUSES):
+        if attempt:
+            time.sleep(pause)
+        result = _try_models(client, contents, config)
+        if result is not _BUSY:
+            return result
+        busy = True
+    if busy:
+        raise AIError("The AI service is busy right now. Try again in a minute, or upload the CSV/Excel version of the statement.")
+
+
+RETRY_PAUSES = (0, 10, 30)  # free-tier quotas reset per minute
+_BUSY = object()
+
+
+def _try_models(client, contents, config):
+    from google.genai import errors
+
+    busy = False
     for model in [m for m in GEMINI_MODELS if m not in _unavailable]:
         try:
             response = client.models.generate_content(model=model, contents=contents, config=config)
@@ -67,7 +88,7 @@ def _generate(contents: list, schema, thinking: bool = True):
         except json.JSONDecodeError as e:
             raise AIError("AI returned an unreadable answer. Try again.") from e
     if busy:
-        raise AIError("The AI service is busy right now. Try again in a minute, or upload the CSV/Excel version of the statement.")
+        return _BUSY
     raise AIError(f"None of the configured AI models ({', '.join(GEMINI_MODELS)}) is available for this API key. Set GEMINI_MODEL in backend/.env.")
 
 

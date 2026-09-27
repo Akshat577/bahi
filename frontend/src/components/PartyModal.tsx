@@ -1,7 +1,9 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api } from "../lib/api";
+import { addressOf, useGstinLookup } from "../lib/gstin";
 import { stateFromGstin, STATES } from "../lib/states";
 import type { Party } from "../lib/types";
+import GstinDetails from "./GstinDetails";
 import { Button, ErrorNote, Field, Input, Modal, Select, Textarea } from "./ui";
 
 type Form = Omit<Party, "id" | "balance" | "created_at" | "opening_balance" | "last_reminded_at"> & { opening: string; direction: "receive" | "pay" };
@@ -22,10 +24,28 @@ export default function PartyModal({
   const [form, setForm] = useState<Form>(blank(defaultType));
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  // Fields the user typed in themselves; the GSTIN lookup never overwrites those.
+  const typed = useRef(new Set<keyof Form>());
+  const lookup = useGstinLookup(form.gstin ?? "", open);
+
+  // Depend on the result object, not `lookup` (a fresh object each render), so each lookup fills once.
+  const info = lookup.status === "done" ? lookup.info : null;
+  useEffect(() => {
+    if (!info) return;
+    const i = info;
+    const fill: Partial<Form> = {};
+    const name = i.trade_name || i.legal_name;
+    if (name && !typed.current.has("name")) fill.name = name;
+    if (i.address && !typed.current.has("address")) fill.address = addressOf(i);
+    if (i.state && !typed.current.has("state")) fill.state = i.state;
+    if (Object.keys(fill).length) setForm((f) => ({ ...f, ...fill }));
+  }, [info]);
 
   useEffect(() => {
     if (!open) return;
     setError(null);
+    // Editing: treat what's already saved as the user's own, so a lookup only fills blanks.
+    typed.current = new Set(party ? (["name", "address", "state"] as const).filter((k) => party[k]) : []);
     setForm(
       party
         ? { ...party, opening: party.opening_balance ? String(Math.abs(party.opening_balance)) : "", direction: party.opening_balance < 0 ? "pay" : "receive" }
@@ -33,7 +53,10 @@ export default function PartyModal({
     );
   }, [open, party, defaultType]);
 
-  const set = <K extends keyof Form>(k: K, v: Form[K]) => setForm((f) => ({ ...f, [k]: v }));
+  const set = <K extends keyof Form>(k: K, v: Form[K]) => {
+    typed.current.add(k);
+    setForm((f) => ({ ...f, [k]: v }));
+  };
 
   const save = async () => {
     setSaving(true);
@@ -71,8 +94,22 @@ export default function PartyModal({
       }
     >
       <form className="grid gap-4 sm:grid-cols-2" onSubmit={(e) => { e.preventDefault(); save(); }}>
+        <Field label="GSTIN" hint={lookup.status === "idle" ? "Type the GSTIN first to fill in the name, address and state from GST records" : undefined} className="sm:col-span-2">
+          <Input
+            autoFocus={!party}
+            value={form.gstin ?? ""}
+            maxLength={15}
+            onChange={(e) => {
+              const gstin = e.target.value.toUpperCase().replace(/\s/g, "");
+              setForm((f) => ({ ...f, gstin, state: typed.current.has("state") ? f.state : stateFromGstin(gstin) ?? f.state }));
+            }}
+            placeholder="e.g. 27AAPFU0939F1ZV (leave empty if unregistered)"
+            className="font-mono uppercase"
+          />
+          <GstinDetails lookup={lookup} currentPartyId={party?.id} />
+        </Field>
         <Field label="Party name *" className="sm:col-span-2">
-          <Input autoFocus value={form.name} onChange={(e) => set("name", e.target.value)} placeholder="e.g. Sharma Traders" />
+          <Input value={form.name} onChange={(e) => set("name", e.target.value)} placeholder="e.g. Sharma Traders" />
         </Field>
         <Field label="Type">
           <Select value={form.party_type} onChange={(e) => set("party_type", e.target.value as Party["party_type"])}>
@@ -83,17 +120,7 @@ export default function PartyModal({
         <Field label="Phone">
           <Input value={form.phone ?? ""} onChange={(e) => set("phone", e.target.value)} inputMode="tel" />
         </Field>
-        <Field label="GSTIN" hint="State is filled in from the GSTIN">
-          <Input
-            value={form.gstin ?? ""}
-            maxLength={15}
-            onChange={(e) => {
-              const gstin = e.target.value.toUpperCase();
-              setForm((f) => ({ ...f, gstin, state: stateFromGstin(gstin) ?? f.state }));
-            }}
-            placeholder="22AAAAA0000A1Z5"
-          />
-        </Field>
+
         <Field label="State (place of supply)">
           <Select value={form.state ?? ""} onChange={(e) => set("state", e.target.value)}>
             <option value="">Select state</option>

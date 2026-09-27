@@ -7,10 +7,11 @@ os.environ["DATABASE_URL"] = f"sqlite:///{tempfile.mkdtemp()}/test.db"
 
 import pytest
 
-from app.services import ai
+from app.services import ai, gstin_lookup
 
 
 @pytest.fixture(autouse=True)
 def no_real_ai(monkeypatch):
     """Tests never call Gemini, even when a key is configured. Tests that exercise AI stub it themselves."""
     monkeypatch.setattr(ai, "available", lambda: False)
+    monkeypatch.setattr(gstin_lookup, "GSTIN_API_KEY", "")  # and never spend real GSTIN lookup credits

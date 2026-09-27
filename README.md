@@ -20,8 +20,17 @@ to `backend/.env` (copy `.env.example` first) and restart the API:
 
 ```
 GEMINI_API_KEY=your-key
-GEMINI_MODEL=gemini-2.5-flash,gemini-3.8-flash,gemini-3.5-flash
+GEMINI_MODEL=gemini-2.5-flash,gemini-3.8-flash,gemini-3.7-flash,gemini-3.6-flash,gemini-3.5-flash,gemini-flash-latest
 ```
+
+### GSTIN lookup (optional)
+
+Typing a GSTIN in the party form fills the name, address and state from GST records. Get a free key
+(100 lookups, no card) at [gstinapi.in](https://www.gstinapi.in) and add `GSTIN_API_KEY=...` to `backend/.env`.
+The GST portal's own search needs a captcha and has no free API, so a GSP-backed service is the practical source.
+Invalid GSTINs are caught by the check digit before any lookup, and results are cached for 30 days, so
+repeated lookups don't spend credits. Without a key, the state, PAN and entity type are still filled from
+the GSTIN itself, and a supplier's name from any GSTR-2B you've uploaded.
 
 `GEMINI_MODEL` is a list tried in order. Google no longer offers `gemini-2.5-flash` to newer API keys, so
 Bahi falls through to the next model when one is unavailable or busy.

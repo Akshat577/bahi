@@ -4,7 +4,9 @@ import { useSearchParams } from "react-router-dom";
 import { Button, Card, ErrorNote, Field, Input, PageHeader, Select, Textarea } from "../components/ui";
 import { api } from "../lib/api";
 import { useAuth } from "../lib/auth";
+import GstinDetails from "../components/GstinDetails";
 import { fmtDate } from "../lib/format";
+import { addressOf, useGstinLookup } from "../lib/gstin";
 import { stateFromGstin, STATES } from "../lib/states";
 import type { Business } from "../lib/types";
 
@@ -15,6 +17,8 @@ export default function SettingsPage() {
   const editable = can("settings", "write");
   const [params] = useSearchParams();
   const [form, setForm] = useState<Form | null>(null);
+  // Only look up a GSTIN that differs from the saved one, so opening Settings doesn't spend a lookup.
+  const lookup = useGstinLookup(form?.gstin ?? "", editable && !!form?.gstin && form.gstin !== business?.gstin);
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -71,7 +75,15 @@ export default function SettingsPage() {
           <h2 className="font-semibold text-slate-900 sm:col-span-2">Business profile</h2>
           <Field label="Business name *" className="sm:col-span-2"><Input required value={form.name} onChange={set("name")} /></Field>
           <Field label="GSTIN" hint="Leave empty if you're not GST-registered">
-            <Input value={form.gstin} maxLength={15} onChange={(e) => { setSaved(false); const gstin = e.target.value.toUpperCase(); setForm({ ...form, gstin, state: stateFromGstin(gstin) ?? form.state }); }} />
+            <Input value={form.gstin} maxLength={15} className="font-mono uppercase" onChange={(e) => { setSaved(false); const gstin = e.target.value.toUpperCase().replace(/\s/g, ""); setForm({ ...form, gstin, state: stateFromGstin(gstin) ?? form.state }); }} />
+            <GstinDetails lookup={lookup} />
+            {lookup.status === "done" && lookup.info.source === "gst" && (
+              <Button type="button" size="sm" variant="secondary" className="mt-2" onClick={() => {
+                const i = lookup.info;
+                setSaved(false);
+                setForm({ ...form, name: i.trade_name || i.legal_name || form.name, address: addressOf(i) || form.address, state: i.state ?? form.state });
+              }}>Use these details</Button>
+            )}
           </Field>
           <Field label="State *">
             <Select value={form.state} onChange={set("state")}>

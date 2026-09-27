@@ -104,7 +104,7 @@ async def import_statement(
     db.commit()
     return {
         "statement_id": statement.id, "imported": len(new_lines), "duplicates": duplicates, "matched": matched,
-        "suggested": counts, "read_with_ai": parsed.used_ai, "ai_available": ai.available(),
+        "suggested": counts, "read_with_ai": parsed.used_ai, "ai_available": ai.available(), "warnings": parsed.warnings[:20],
         "period_from": statement.period_from, "period_to": statement.period_to,
     }
 

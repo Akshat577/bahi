@@ -154,3 +154,91 @@ def test_bank_permissions_and_lock(client):
     line = client.get("/api/bank/lines", params={"account_id": bank["id"], "status": "unmatched"}).json()["lines"][0]
     res = client.post("/api/bank/book", json={"items": [{"line_id": line["id"], "kind": "journal", "account_name": "Suspense"}]}).json()
     assert not res["results"][0]["ok"] and "locked" in res["results"][0]["error"]
+
+
+def test_balance_check_only_changes_amounts_with_evidence():
+    from datetime import date as d
+
+    from app.services.bank_import import Row, check_balances
+
+    def rows():
+        return [Row(d(2026, 4, 1), "UPI/DR/rent", 5000, balance=45381.58),   # sign flipped: always fixed
+                Row(d(2026, 4, 2), "NARENDRA", 20080, balance=65389.58),     # the statement says 20,008
+                Row(d(2026, 4, 3), "KOTA", 5644, balance=71033.54)]          # amount right, balance off by paise
+
+    printed = {45381.58, 5000.0, 20008.0, 65389.58, 5644.0}
+    r = rows()
+    notes = check_balances(r, 50381.58, printed)
+    assert r[0].amount == -5000 and r[1].amount == 20008 and r[2].amount == 5644
+    assert len(notes) == 1 and notes[0].startswith("Corrected") and "NARENDRA" in notes[0]
+
+    # A scanned PDF gives no text to check against: nothing but the sign is changed, and rows are flagged.
+    r = rows()
+    notes = check_balances(r, 50381.58, None)
+    assert [x.amount for x in r] == [-5000, 20080, 5644]
+    assert [n.split(" ")[0] for n in notes] == ["Check", "Check"]
+
+
+def test_printed_amounts_reads_indian_grouping():
+    from app.services.bank_import import _MONEY
+
+    found = {float(m.replace(",", "")) for m in _MONEY.findall("B/F 50,381.58 NEFT 1,72,255.84 fee 6.00 ref 509215809890 12.5")}
+    assert found == {50381.58, 172255.84, 6.0}
+
+
+def test_long_pdfs_are_split_into_chunks():
+    from pypdf import PdfWriter
+
+    from app.services.bank_import import PAGES_PER_CHUNK, _pdf_chunks
+
+    w = PdfWriter()
+    for _ in range(PAGES_PER_CHUNK * 2 + 1):
+        w.add_blank_page(width=595, height=842)
+    buf = io.BytesIO()
+    w.write(buf)
+    assert len(_pdf_chunks(buf.getvalue())) == 3
+
+
+HEADER = ["Date", "Narration", "Chq./Ref.No.", "Value Dt", "Withdrawal Amt.", "Deposit Amt.", "Closing Balance"]
+DATA = [["01/04/25", "UPI SETTLEMENT -DB", "000000000000000", "01/04/25", "", 19830.0, 8515372.31],
+        ["01/04/25", "UPI-DELHIVERY LIMITED", "0000799591149218", "01/04/25", 5000.0, "", 8510372.31]]
+
+
+def _amounts(client, bank_id):
+    return sorted(l["amount"] for l in client.get("/api/bank/lines", params={"account_id": bank_id}).json()["lines"])
+
+
+def test_old_binary_xls_like_hdfc_exports(client):
+    import xlwt
+
+    acc, bank, *_ = _setup(client)
+    book = xlwt.Workbook()
+    sheet = book.add_sheet("Sheet 1")
+    for r, row in enumerate([["HDFC BANK Ltd."], [], ["M/S. SOME CUSTOMER"], ["*" * 20], HEADER, ["*" * 8] * 7, *DATA,
+                             [], ["STATEMENT SUMMARY :-"], ["Opening Balance", "", "", "", "Debits", "Credits", "Closing Bal"],
+                             [8495542.31, "", "", "", 5000.0, 19830.0, 8510372.31]]):
+        for c, value in enumerate(row):
+            sheet.write(r, c, value)
+    buf = io.BytesIO()
+    book.save(buf)
+    r = _upload(client, bank["id"], buf.getvalue(), "Acct Statement_6455.xls")
+    assert r.status_code == 201, r.text
+    assert r.json()["imported"] == 2 and not r.json()["read_with_ai"] and r.json()["warnings"] == []
+    assert _amounts(client, bank["id"]) == [-5000, 19830]
+
+
+def test_xls_that_is_really_html_or_xlsx(client):
+    from openpyxl import Workbook
+
+    acc, bank, *_ = _setup(client)
+    html = "<html><body><table>" + "".join(
+        "<tr>" + "".join(f"<td>{c}</td>" for c in row) + "</tr>" for row in [HEADER, *DATA]) + "</table></body></html>"
+    assert _upload(client, bank["id"], html, "statement.xls").json()["imported"] == 2
+
+    wb = Workbook()
+    for row in [HEADER, ["05/04/25", "NEFT CR-ACME", "N1", "05/04/25", "", 1000, 8511372.31]]:
+        wb.active.append(row)
+    buf = io.BytesIO()
+    wb.save(buf)
+    assert _upload(client, bank["id"], buf.getvalue(), "renamed.xls").json()["imported"] == 1
+    assert _amounts(client, bank["id"]) == [-5000, 1000, 19830]

@@ -411,3 +411,13 @@ class GstrImport(Base):
     docs: Mapped[list] = mapped_column(JSON)
     uploaded_by: Mapped[str] = mapped_column(String(100))
     created_at: Mapped[datetime] = mapped_column(default=utcnow)
+
+
+class GstinCache(Base):
+    """Taxpayer details fetched from the GST network, shared by all businesses. Saves paid lookups."""
+
+    __tablename__ = "gstin_cache"
+
+    gstin: Mapped[str] = mapped_column(String(15), primary_key=True)
+    data: Mapped[dict] = mapped_column(JSON)
+    fetched_at: Mapped[datetime] = mapped_column(default=utcnow)

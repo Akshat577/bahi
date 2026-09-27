@@ -9,7 +9,7 @@ from .config import CORS_ORIGINS, FRONTEND_DIST
 from .db import Base, SessionLocal, engine
 from .migrate import upgrade
 from .services.accounting import backfill
-from .routers import accounts, audit, auth, bank, gst, business, expenses, invoices, items, journals, parties, payments, reports, team
+from .routers import accounts, audit, auth, bank, gst, gstin, business, expenses, invoices, items, journals, parties, payments, reports, team
 
 Base.metadata.create_all(bind=engine)
 upgrade(engine)
@@ -26,7 +26,7 @@ app.add_middleware(
 )
 
 api = APIRouter(prefix="/api")
-for module in (auth, business, parties, items, invoices, payments, expenses, reports, audit, accounts, journals, team, bank, gst):
+for module in (auth, business, parties, items, invoices, payments, expenses, reports, audit, accounts, journals, team, bank, gst, gstin):
     api.include_router(module.router)
 
 

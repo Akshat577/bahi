@@ -15,5 +15,7 @@ services:
         generateValue: true   # random, created by Render once
       - key: GEMINI_API_KEY
         sync: false           # Render asks for it during setup; never stored in the repo
+      - key: GSTIN_API_KEY
+        sync: false           # optional: free key from gstinapi.in, fills party details from a GSTIN
       - key: GEMINI_MODEL
-        value: gemini-2.5-flash,gemini-3.8-flash,gemini-3.5-flash   # tried in order
+        value: gemini-2.5-flash,gemini-3.8-flash,gemini-3.7-flash,gemini-3.6-flash,gemini-3.5-flash,gemini-flash-latest   # tried in order

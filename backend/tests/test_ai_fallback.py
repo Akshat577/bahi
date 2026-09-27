@@ -28,6 +28,7 @@ def _fake(outcomes: dict, calls: list):
 def fresh(monkeypatch):
     monkeypatch.setattr(ai, "_unavailable", set())
     monkeypatch.setattr(ai, "GEMINI_MODELS", ["old", "new", "spare"])
+    monkeypatch.setattr(ai, "RETRY_PAUSES", (0, 0, 0))
 
 
 def test_retired_model_falls_through_and_is_remembered(monkeypatch):
@@ -43,7 +44,7 @@ def test_busy_models_then_friendly_error(monkeypatch):
     monkeypatch.setattr(ai, "_client", _fake({"old": 503, "new": 429, "spare": 503}, calls))
     with pytest.raises(ai.AIError, match="busy right now"):
         ai._generate(["x"], dict)
-    assert calls == ["old", "new", "spare"]
+    assert calls == ["old", "new", "spare"] * 3  # three rounds before giving up
 
 
 def test_bad_key_message(monkeypatch):
