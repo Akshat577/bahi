@@ -1,19 +1,7 @@
-from datetime import date
-
 from fastapi import HTTPException
 from sqlalchemy.orm import Session
 
-from ..models import Business  # noqa: F401
-from ..services.ownership import owned  # noqa: F401  (re-exported for routers)
-
-
-def in_range(column, date_from: date | None, date_to: date | None):
-    conds = []
-    if date_from:
-        conds.append(column >= date_from)
-    if date_to:
-        conds.append(column <= date_to)
-    return conds
+from app.core.errors import AppError
 
 
 def run_bulk(db: Session, ids: list[int], action) -> dict:
@@ -28,6 +16,9 @@ def run_bulk(db: Session, ids: list[int], action) -> dict:
             action(obj_id)
             db.commit()
             results.append({"id": obj_id, "ok": True})
+        except AppError as e:
+            db.rollback()
+            results.append({"id": obj_id, "ok": False, "error": e.message})
         except HTTPException as e:
             db.rollback()
             results.append({"id": obj_id, "ok": False, "error": e.detail})

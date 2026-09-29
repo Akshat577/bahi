@@ -4,14 +4,15 @@ import sys
 
 from fastapi.testclient import TestClient
 
+from app.core import ratelimit
+from app.core.config import settings
 from app.main import app
-from app.services import ratelimit
 from tests.test_api import client  # noqa: F401
 from tests.test_bank import _setup
 
 
 def test_failed_logins_are_limited_per_email(client, monkeypatch):
-    monkeypatch.setattr(ratelimit, "RATE_LIMITS", True)
+    monkeypatch.setattr(settings, "RATE_LIMITS", "on")
     ratelimit.FAILED_LOGIN.reset()
     c = TestClient(app)
     for _ in range(10):
@@ -22,7 +23,7 @@ def test_failed_logins_are_limited_per_email(client, monkeypatch):
 
 
 def test_production_refuses_a_weak_or_missing_secret():
-    code = "import app.config"
+    code = "import app.core.config"
     env = {**os.environ, "APP_ENV": "production", "SECRET_KEY": "short"}
     r = subprocess.run([sys.executable, "-c", code], env=env, capture_output=True, text=True, cwd=os.getcwd())
     assert r.returncode != 0 and "SECRET_KEY must be set" in r.stderr

@@ -109,12 +109,13 @@ cd backend && .venv/bin/alembic revision --autogenerate -m "what changed"
 ## Layout
 
 ```
-backend/    FastAPI + SQLAlchemy (PostgreSQL in production, SQLite locally)
-  app/routers/          HTTP only: parse the request, call a service, commit, shape the response
-  app/services/         the rules. Write services (invoices, payments, expenses, journals, reconcile)
-                        check role + period lock + ownership, write the audit log and flush, and never
-                        commit; the caller commits once, so every action is saved whole or not at all
-  app/models.py         tables          app/schemas.py   request/response shapes
+backend/    FastAPI + SQLAlchemy (PostgreSQL in production, SQLite locally). Structure: docs/architecture.md
+  app/main.py           wiring: logging, middleware, error handler, routers, the built web app
+  app/worker.py         background tasks (TaskIQ): in-process by default, Redis + separate worker if REDIS_URL
+  app/core/             config (one Settings object), domain errors, security, logging, rate limits
+  app/db/               engine and session, models (tables), business scoping helpers, migrations runner
+  app/shared/           domain logic several features use: the books, permissions, audit log, GST maths, mail
+  app/routers/<feature> router.py (HTTP) → service.py (rules) → repository.py (queries), schemas.py, tasks.py
   migrations/           Alembic, applied on startup under a lock
   scripts/              copy_database.py (move data between databases)
   seed.py               demo data (python seed.py --reset to rebuild it)
@@ -123,6 +124,8 @@ frontend/   React 19 + Vite + Tailwind v4 + React Router; pages load on demand
   src/pages/            one file per screen
   src/components/       UI primitives, layout, shared modals, bulk-selection kit
   src/lib/              API client, auth, formatting, search, GST maths
+docs/architecture.md    the backend's layers, rules and where new code goes
+docker-compose.yml      PostgreSQL + Redis + API + worker, for a VM or AWS
 .github/workflows/      ci.yml (lint + tests on SQLite and PostgreSQL + frontend build), backup.yml
 ```
 
@@ -292,6 +295,8 @@ which the Docker image sets):
 | `BREVO_API_KEY`, `MAIL_FROM` | Password-reset and confirmation emails. |
 | `GOOGLE_CLIENT_ID` | "Continue with Google". |
 | `APP_URL` | The site's address for emailed links (defaults to Render's URL). |
+| `REDIS_URL` | Background tasks through a Redis queue and a separate `taskiq worker app.worker:broker` process. Empty: tasks run in the web process. |
+| `LOG_LEVEL` | `INFO` by default. Production logs are JSON lines with a request id. |
 
 Limits: 10 failed logins per email or IP per 15 minutes, 10 sign-ups per IP per hour, 60 GSTIN lookups and
 30 statement imports per business per hour, 15 MB statements, 50,000 rows. They're kept in memory per server

@@ -11,9 +11,9 @@ from datetime import date, timedelta
 
 from fastapi.testclient import TestClient
 
-from app.db import SessionLocal
+from app.db.models import User
+from app.db.session import SessionLocal
 from app.main import app
-from app.models import User
 
 EMAIL, PASSWORD = "demo@bahi.app", "demo1234"
 TEAM = [("Priya Nair", "staff@bahi.app", "staff"), ("CA Anil Mehta", "ca@bahi.app", "ca")]

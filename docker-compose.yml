@@ -1,0 +1,63 @@
+# The full production shape on one machine: PostgreSQL, Redis, the API (which also serves the web app) and a
+# separate background worker, all from the same image. For AWS or any VM:
+#   SECRET_KEY=$(python3 -c 'import secrets; print(secrets.token_urlsafe(48))') docker compose up -d --build
+# Then open http://localhost:7860. Other settings (GEMINI_API_KEY, BREVO_API_KEY, MAIL_FROM, GOOGLE_CLIENT_ID,
+# GSTIN_API_KEY) can be added under x-app-env below or passed the same way as SECRET_KEY.
+# Locally without Docker, none of this is needed: run.sh uses SQLite and runs background tasks in-process.
+
+x-app-env: &app-env
+  APP_ENV: production
+  SECRET_KEY: ${SECRET_KEY:?Set SECRET_KEY (32+ random characters)}
+  DATABASE_URL: postgresql://bahi:bahi@db:5432/bahi
+  REDIS_URL: redis://redis:6379/0
+  SEED_DEMO: ${SEED_DEMO:-false}
+  GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+  BREVO_API_KEY: ${BREVO_API_KEY:-}
+  MAIL_FROM: ${MAIL_FROM:-}
+  GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+  GSTIN_API_KEY: ${GSTIN_API_KEY:-}
+  APP_URL: ${APP_URL:-http://localhost:7860}
+
+services:
+  db:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: bahi
+      POSTGRES_PASSWORD: bahi  # only reachable inside this compose network
+      POSTGRES_DB: bahi
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U bahi"]
+      interval: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes"]  # queued jobs survive a restart
+    volumes: [redisdata:/data]
+
+  api:
+    build: .
+    environment:
+      <<: *app-env
+      WEB_CONCURRENCY: 2
+    ports: ["7860:7860"]
+    depends_on:
+      db: {condition: service_healthy}
+      redis: {condition: service_started}
+    restart: unless-stopped
+
+  worker:
+    build: .
+    # Same code, different process: pulls jobs off the Redis queue. Scale with `--scale worker=N`.
+    command: ["taskiq", "worker", "app.worker:broker", "--workers", "2"]
+    environment: *app-env
+    depends_on:
+      api: {condition: service_started}  # the API applies database migrations on start
+    # Give a running job time to finish on shutdown instead of killing it mid-way.
+    stop_grace_period: 40s
+    restart: unless-stopped
+
+volumes:
+  pgdata:
+  redisdata:

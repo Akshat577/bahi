@@ -1,7 +1,8 @@
 import pytest
 from google.genai import errors
 
-from app.services import ai
+from app.core.config import settings
+from app.shared import ai
 
 
 class _Resp:
@@ -31,7 +32,7 @@ def _fake(outcomes: dict, calls: list):
 @pytest.fixture(autouse=True)
 def fresh(monkeypatch):
     monkeypatch.setattr(ai, "_unavailable", set())
-    monkeypatch.setattr(ai, "GEMINI_MODELS", ["old", "new", "spare"])
+    monkeypatch.setattr(settings, "GEMINI_MODELS", ["old", "new", "spare"])
     monkeypatch.setattr(ai, "RETRY_PAUSES", (0, 0, 0))
 
 

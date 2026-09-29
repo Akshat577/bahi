@@ -1,7 +1,7 @@
 import io
 import json
 
-from app.services.gstr import norm_number, valid_gstin
+from app.routers.gst.service import norm_number, valid_gstin
 from tests.test_api import client  # noqa: F401
 
 ME = "29AAACB1234B1Z3"

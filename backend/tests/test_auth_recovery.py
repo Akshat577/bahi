@@ -9,8 +9,10 @@ import pytest
 from cryptography.hazmat.primitives.asymmetric import rsa
 from fastapi.testclient import TestClient
 
+from app.core.config import settings
 from app.main import app
-from app.services import google_auth, mail
+from app.routers.auth import google as google_auth
+from app.shared import mail
 from tests.test_roles_lock import _login
 
 
@@ -85,7 +87,7 @@ CLIENT_ID = "test-client.apps.googleusercontent.com"
 
 @pytest.fixture()
 def google(monkeypatch):
-    monkeypatch.setattr(google_auth, "GOOGLE_CLIENT_ID", CLIENT_ID)
+    monkeypatch.setattr(settings, "GOOGLE_CLIENT_ID", CLIENT_ID)
     monkeypatch.setattr(
         google_auth,
         "_keys",

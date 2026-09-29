@@ -7,12 +7,15 @@ Row counts are compared at the end; any mismatch is reported and the exit code i
 """
 
 import sys
+from pathlib import Path
 
-from sqlalchemy import create_engine, func, inspect, select, text
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # run as a file, the backend package isn't on the path
 
-from app import models  # noqa: F401  (registers the tables)
-from app.db import Base, normalise_url
-from app.migrate import run_migrations
+from sqlalchemy import create_engine, func, inspect, select, text  # noqa: E402
+
+from app.db import models  # noqa: F401  (registers the tables)
+from app.db.migrate import run_migrations  # noqa: E402
+from app.db.session import Base, normalise_url  # noqa: E402
 
 BATCH = 1000
 

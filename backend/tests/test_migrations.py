@@ -5,8 +5,8 @@ from alembic.migration import MigrationContext
 from sqlalchemy import create_engine, inspect, text
 
 import app.main  # noqa: F401  (loading the app runs the migrations)
-from app.db import Base, engine
-from app.migrate import run_migrations
+from app.db.migrate import run_migrations
+from app.db.session import Base, engine
 
 
 def test_models_and_migrations_agree():
@@ -35,7 +35,7 @@ def test_upgrades_never_delete_data_on_sqlite():
     from alembic.config import Config
     from sqlalchemy import event
 
-    from app.migrate import ALEMBIC_INI
+    from app.db.migrate import ALEMBIC_INI
 
     old = create_engine(f"sqlite:///{tempfile.mkdtemp()}/fk.db")
     event.listen(old, "connect", lambda conn, _: conn.execute("PRAGMA foreign_keys=ON"))  # as app.db does

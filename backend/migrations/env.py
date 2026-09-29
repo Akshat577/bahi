@@ -1,7 +1,7 @@
 from alembic import context
 
-from app import models  # noqa: F401  (registers every table on Base.metadata)
-from app.db import Base, engine, is_sqlite
+from app.db import models  # noqa: F401  (registers every table on Base.metadata)
+from app.db.session import Base, engine, is_sqlite
 
 target_metadata = Base.metadata
 

@@ -12,3 +12,6 @@ pypdf==6.19.0
 xlrd==2.0.2
 psycopg[binary]==3.3.6
 alembic==1.20.0
+pydantic-settings==2.15.0
+taskiq==0.11.13
+taskiq-redis==1.0.2

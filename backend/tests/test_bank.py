@@ -4,7 +4,7 @@ from datetime import datetime
 from fastapi.testclient import TestClient
 
 from app.main import app
-from app.services import ai
+from app.shared import ai
 from tests.test_api import client  # noqa: F401
 
 HDFC_CSV = """HDFC BANK Ltd.,,,,,,
@@ -234,7 +234,7 @@ def test_bank_permissions_and_lock(client):
 def test_balance_check_only_changes_amounts_with_evidence():
     from datetime import date as d
 
-    from app.services.bank_import import Row, check_balances
+    from app.routers.bank.statements import Row, check_balances
 
     def rows():
         return [
@@ -257,7 +257,7 @@ def test_balance_check_only_changes_amounts_with_evidence():
 
 
 def test_printed_amounts_reads_indian_grouping():
-    from app.services.bank_import import _MONEY
+    from app.routers.bank.statements import _MONEY
 
     found = {
         float(m.replace(",", ""))
@@ -269,7 +269,7 @@ def test_printed_amounts_reads_indian_grouping():
 def test_long_pdfs_are_split_into_chunks():
     from pypdf import PdfWriter
 
-    from app.services.bank_import import PAGES_PER_CHUNK, _pdf_chunks
+    from app.routers.bank.statements import PAGES_PER_CHUNK, _pdf_chunks
 
     w = PdfWriter()
     for _ in range(PAGES_PER_CHUNK * 2 + 1):

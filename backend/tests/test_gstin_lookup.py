@@ -2,7 +2,8 @@ import json
 
 import httpx
 
-from app.services import gstin_lookup
+from app.core.config import settings
+from app.routers.gstin import service as gstin_lookup
 from tests.test_api import client  # noqa: F401
 from tests.test_gst import _fix
 
@@ -35,7 +36,7 @@ def _provider(monkeypatch, status=200, body=PROVIDER_REPLY):
         calls.append((url, headers["x-api-key"]))
         return httpx.Response(status, content=json.dumps(body).encode(), request=httpx.Request("GET", url))
 
-    monkeypatch.setattr(gstin_lookup, "GSTIN_API_KEY", "gak_test")
+    monkeypatch.setattr(settings, "GSTIN_API_KEY", "gak_test")
     monkeypatch.setattr(gstin_lookup.httpx, "get", fake_get)
     return calls
 
@@ -48,7 +49,7 @@ def test_live_lookup_fills_details_and_caches(client, monkeypatch):
     assert d["legal_name"] == "KUMAR HARDWARE MART PRIVATE LIMITED" and d["trade_name"] == "KUMAR HARDWARE MART"
     assert d["state"] == "27-Maharashtra" and d["pincode"] == "400007" and d["status"] == "Active"
     assert d["pan"] == GSTIN[2:12] and d["entity_type"] == "Company" and d["source"] == "gst" and not d["cached"]
-    assert calls == [(gstin_lookup.GSTIN_API_URL + GSTIN, "gak_test")]
+    assert calls == [(settings.GSTIN_API_URL + GSTIN, "gak_test")]
 
     assert client.get(f"/api/gstin/{GSTIN}").json()["cached"] is True
     assert len(calls) == 1  # served from cache: no second credit spent
