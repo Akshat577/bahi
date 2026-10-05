@@ -58,8 +58,8 @@ function useFacts({ inv, party, business, format }: Props) {
     hasDiscount: inv.lines.some((l) => l.discount_pct > 0),
     // On a purchase bill the supplier is the issuer; on everything else, we are.
     issuer: isPurchase
-      ? { name: inv.party_name, address: party?.address, phone: party?.phone, gstin: party?.gstin, state: party?.state }
-      : { name: business.name, address: business.address, phone: business.phone, gstin: business.gstin, state: business.state },
+      ? { name: inv.party_name, address: party?.address, phone: party?.phone, email: party?.email, gstin: party?.gstin, state: party?.state }
+      : { name: business.name, address: business.address, phone: business.phone, email: business.email, gstin: business.gstin, state: business.state },
     recipient: isPurchase
       ? { name: business.name, address: business.address, phone: business.phone, gstin: business.gstin, state: business.state }
       : { name: inv.party_name, address: party?.address, phone: party?.phone, gstin: party?.gstin, state: party?.state },
@@ -195,6 +195,7 @@ function Standard(props: Props) {
             <h1 className={cx("text-xl font-bold", modern ? "text-white" : "text-slate-900")}>{facts.issuer.name}</h1>
             {facts.issuer.address && <p className="whitespace-pre-line">{facts.issuer.address}</p>}
             {facts.issuer.phone && <p>Phone: {facts.issuer.phone}</p>}
+            {facts.issuer.email && <p>Email: {facts.issuer.email}</p>}
             {facts.issuer.gstin && <p>GSTIN: <span className="font-mono">{facts.issuer.gstin}</span></p>}
           </div>
         </div>
@@ -270,7 +271,9 @@ function Compact(props: Props) {
           {format.logo && facts.outgoing && <img src={format.logo} alt="" className="h-12 w-auto max-w-28 object-contain" />}
           <div><p className="text-sm font-bold">{facts.issuer.name}</p>
             {facts.issuer.address && <p className="whitespace-pre-line">{facts.issuer.address}</p>}
-            {facts.issuer.phone && <p>Ph: {facts.issuer.phone}</p>}
+            {(facts.issuer.phone || facts.issuer.email) && (
+              <p>{[facts.issuer.phone && `Ph: ${facts.issuer.phone}`, facts.issuer.email && `Email: ${facts.issuer.email}`].filter(Boolean).join(" · ")}</p>
+            )}
             {facts.issuer.gstin && <p>GSTIN: <span className="font-mono">{facts.issuer.gstin}</span></p>}
             {facts.issuer.state && <p>State: {facts.issuer.state}</p>}
           </div>
@@ -337,6 +340,7 @@ function Thermal(props: Props) {
         <p className="text-[13px] font-bold">{facts.issuer.name}</p>
         {facts.issuer.address && <p className="whitespace-pre-line">{facts.issuer.address}</p>}
         {facts.issuer.phone && <p>Ph: {facts.issuer.phone}</p>}
+        {facts.issuer.email && <p className="break-all">{facts.issuer.email}</p>}
         {facts.issuer.gstin && <p>GSTIN: {facts.issuer.gstin}</p>}
         <p className="mt-1 font-bold uppercase">{facts.title}</p>
         {copyLabel && <p className="uppercase">{copyLabel}</p>}

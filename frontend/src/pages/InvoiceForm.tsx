@@ -143,7 +143,7 @@ export default function InvoiceForm({ type: typeProp }: { type?: InvoiceType }) 
     }
   };
 
-  // Ctrl+A accepts the voucher, as in Tally (Ctrl+S works too).
+  // Ctrl+Enter saves (Ctrl+A too, as in Tally). Ctrl+S is the shortcut for a new sales invoice.
   usePageAction("save", () => { if (!saving) save(); });
 
   const save = async () => {

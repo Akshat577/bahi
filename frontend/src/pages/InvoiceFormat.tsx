@@ -6,6 +6,7 @@ import { Button, Card, cx, ErrorNote, Field, Input, PageHeader, Select } from ".
 import { api } from "../lib/api";
 import { useAuth } from "../lib/auth";
 import { isoDate } from "../lib/format";
+import { removeBackground, trimTransparent, type CleanMode } from "../lib/removeBackground";
 import type { Business, Invoice, InvoiceFormat } from "../lib/types";
 
 const TEMPLATES: { value: InvoiceFormat["template"]; label: string; text: string }[] = [
@@ -51,44 +52,88 @@ function sample(business: Business): Invoice {
   };
 }
 
-/** Shrink an uploaded image so it stays small enough to save with the settings (and print sharply). */
-function shrink(file: File, maxW: number, maxH: number): Promise<string> {
+function loadImage(file: File): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
     const img = new Image();
-    img.onload = () => {
-      const scale = Math.min(1, maxW / img.width, maxH / img.height);
-      const canvas = document.createElement("canvas");
-      canvas.width = Math.round(img.width * scale);
-      canvas.height = Math.round(img.height * scale);
-      canvas.getContext("2d")!.drawImage(img, 0, 0, canvas.width, canvas.height);
-      URL.revokeObjectURL(img.src);
-      resolve(canvas.toDataURL("image/png"));
-    };
+    img.onload = () => resolve(img);
     img.onerror = () => reject(new Error("That file isn't an image we can read"));
     img.src = URL.createObjectURL(file);
   });
 }
 
-function ImageField({ label, hint, value, onChange, maxW, maxH }: { label: string; hint: string; value: string | null; onChange: (v: string | null) => void; maxW: number; maxH: number }) {
+function scaled(source: CanvasImageSource, w: number, h: number, maxW: number, maxH: number) {
+  const scale = Math.min(1, maxW / w, maxH / h);
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.max(1, Math.round(w * scale));
+  canvas.height = Math.max(1, Math.round(h * scale));
+  const ctx = canvas.getContext("2d")!;
+  ctx.imageSmoothingQuality = "high";
+  ctx.drawImage(source, 0, 0, canvas.width, canvas.height);
+  return canvas;
+}
+
+/** An upload as two PNGs: as uploaded, and with its background removed (null when nothing was removed).
+ * Both are shrunk so they stay small enough to save with the settings and still print sharply. */
+async function prepare(file: File, mode: CleanMode, maxW: number, maxH: number): Promise<{ original: string; cleaned: string | null }> {
+  const img = await loadImage(file);
+  URL.revokeObjectURL(img.src);
+  // Work at a moderate size: enough detail for clean edges, fast even for a 12-megapixel phone photo.
+  const work = scaled(img, img.naturalWidth, img.naturalHeight, 1200, 1200);
+  const original = scaled(work, work.width, work.height, maxW, maxH).toDataURL("image/png");
+  const ctx = work.getContext("2d")!;
+  const pixels = ctx.getImageData(0, 0, work.width, work.height);
+  if (!removeBackground(pixels, mode)) return { original, cleaned: null };
+  ctx.putImageData(pixels, 0, 0);
+  const tight = trimTransparent(work);
+  return { original, cleaned: scaled(tight, tight.width, tight.height, maxW, maxH).toDataURL("image/png") };
+}
+
+// Light grey checks behind a preview show which parts are transparent.
+const CHECKER = { backgroundImage: "repeating-conic-gradient(#e2e8f0 0 25%, #fff 0 50%)", backgroundSize: "12px 12px" };
+
+function ImageField({ label, hint, mode, value, onChange, maxW, maxH }: {
+  label: string; hint: string; mode: CleanMode; value: string | null; onChange: (v: string | null) => void; maxW: number; maxH: number;
+}) {
   const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  // The last upload, both ways, so the checkbox can switch between them without uploading again.
+  const [upload, setUpload] = useState<{ original: string; cleaned: string | null } | null>(null);
+  const [clean, setClean] = useState(true);
+  const pick = (u: { original: string; cleaned: string | null }, useClean: boolean) => onChange(useClean && u.cleaned ? u.cleaned : u.original);
+
   return (
     <Field label={label} hint={hint}>
-      <div className="flex items-center gap-3">
-        <div className="flex h-14 w-28 items-center justify-center rounded-lg border border-dashed border-slate-300 bg-slate-50">
-          {value ? <img src={value} alt="" className="max-h-12 max-w-24 object-contain" /> : <ImagePlus className="size-5 text-slate-300" />}
+      <div className="flex flex-wrap items-center gap-3">
+        <div className="flex h-16 w-32 items-center justify-center rounded-lg border border-dashed border-slate-300" style={value ? CHECKER : undefined}>
+          {value ? <img src={value} alt="" className="max-h-14 max-w-28 object-contain" /> : <ImagePlus className="size-5 text-slate-300" />}
         </div>
-        <label className="cursor-pointer rounded-lg border border-slate-300 px-3 py-1.5 text-sm hover:bg-slate-50">
-          {value ? "Replace" : "Upload"}
+        <label className={cx("cursor-pointer rounded-lg border border-slate-300 px-3 py-1.5 text-sm hover:bg-slate-50", busy && "pointer-events-none opacity-60")}>
+          {busy ? "Working…" : value ? "Replace" : "Upload"}
           <input type="file" accept="image/png,image/jpeg,image/webp" hidden onChange={async (e) => {
             const f = e.target.files?.[0];
             e.target.value = "";
             if (!f) return;
             setError(null);
-            try { onChange(await shrink(f, maxW, maxH)); } catch (err) { setError((err as Error).message); }
+            setBusy(true);
+            try {
+              const u = await prepare(f, mode, maxW, maxH);
+              setUpload(u);
+              pick(u, clean);
+            } catch (err) {
+              setError((err as Error).message);
+            } finally {
+              setBusy(false);
+            }
           }} />
         </label>
-        {value && <button type="button" className="rounded p-1.5 text-slate-400 hover:bg-red-50 hover:text-red-600" onClick={() => onChange(null)} aria-label={`Remove ${label}`}><Trash2 className="size-4" /></button>}
+        {value && <button type="button" className="rounded p-1.5 text-slate-400 hover:bg-red-50 hover:text-red-600" onClick={() => { setUpload(null); onChange(null); }} aria-label={`Remove ${label}`}><Trash2 className="size-4" /></button>}
       </div>
+      <label className="mt-2 flex items-center gap-2 text-xs text-slate-600">
+        <input type="checkbox" className="size-3.5 accent-brand-700" checked={clean} onChange={(e) => { setClean(e.target.checked); if (upload) pick(upload, e.target.checked); }} />
+        Remove background (transparent PNG)
+      </label>
+      {upload && clean && !upload.cleaned && <p className="mt-1 text-xs text-amber-700">No plain background found to remove, so the image is used as uploaded.</p>}
+      {!upload && value && <p className="mt-1 text-xs text-slate-400">Applies to the next upload.</p>}
       <ErrorNote message={error} />
     </Field>
   );
@@ -182,8 +227,8 @@ export default function InvoiceFormatPage() {
           </Section>
 
           <Section title="Branding">
-            <ImageField label="Logo" hint="PNG or JPEG; shrunk to fit" value={fmt.logo} onChange={(v) => set("logo", v)} maxW={600} maxH={240} />
-            <ImageField label="Signature or stamp" hint="Printed above “Authorised signatory”" value={fmt.signature} onChange={(v) => set("signature", v)} maxW={500} maxH={200} />
+            <ImageField label="Logo" mode="logo" hint="PNG or JPEG; background removed, shrunk to fit" value={fmt.logo} onChange={(v) => set("logo", v)} maxW={600} maxH={240} />
+            <ImageField label="Signature or stamp" mode="stamp" hint="A photo or scan is fine: the paper is removed" value={fmt.signature} onChange={(v) => set("signature", v)} maxW={500} maxH={200} />
             <div className="grid grid-cols-2 gap-3">
               <Field label="Invoice title" hint="“Bill of Supply” if not GST-registered"><Input value={fmt.title} maxLength={40} onChange={(e) => set("title", e.target.value)} /></Field>
               <Field label="Estimate title"><Input value={fmt.estimate_title} maxLength={40} onChange={(e) => set("estimate_title", e.target.value)} /></Field>

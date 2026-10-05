@@ -2,8 +2,8 @@ import { useEffect, useRef } from "react";
 import type { Area, Level } from "./types";
 
 /**
- * Keyboard shortcuts, modelled on TallyPrime: function keys open vouchers, Alt+G goes anywhere, Alt+C
- * creates, Ctrl+A accepts (saves), Esc goes back. Browsers keep a few keys for themselves (Ctrl+N, Ctrl+T,
+ * Keyboard shortcuts. Easy to remember: Ctrl + the first letter opens a voucher (Ctrl+S Sales, Ctrl+P
+ * Purchase), Ctrl+G goes anywhere, Alt+N creates, Ctrl+Enter saves, Esc goes back. Tally's keys work too. Browsers keep a few keys for themselves (Ctrl+N, Ctrl+T,
  * Ctrl+W), so everything is also reachable from Go To. On a Mac, F-keys need Fn, and Alt is Option.
  */
 
@@ -23,15 +23,21 @@ export interface GlobalShortcut {
   level?: Level;
 }
 
-/** Vouchers on function keys, as in Tally. */
+/**
+ * Vouchers: Ctrl + the first letter (S for Sales, P for Purchase, E for Expense, I/O for money in/out,
+ * J for Journal, B for Bank). Tally's function keys work too, for people used to them.
+ */
+const C = (key: string): Combo => ({ key, ctrl: true });
 export const VOUCHER_KEYS: GlobalShortcut[] = [
-  { id: "sale", label: "Sales invoice", combos: [{ key: "F8" }], to: "/app/sales/new", area: "sales", level: "write" },
+  { id: "sale", label: "Sales invoice", combos: [C("KeyS"), { key: "F8" }], to: "/app/sales/new", area: "sales", level: "write" },
+  { id: "purchase", label: "Purchase bill", combos: [C("KeyP"), { key: "F9" }], to: "/app/purchases/new", area: "purchases", level: "write" },
+  { id: "expense", label: "Expense", combos: [C("KeyE")], to: "/app/expenses?new=1", area: "expenses", level: "write" },
+  { id: "receipt", label: "Payment in (receipt)", combos: [C("KeyI"), { key: "F6" }], to: "/app/payments?new=in", area: "payments", level: "write" },
+  { id: "payment", label: "Payment out", combos: [C("KeyO"), { key: "F5" }], to: "/app/payments?new=out", area: "payments", level: "write" },
+  { id: "journal", label: "Journal voucher", combos: [C("KeyJ"), { key: "F7" }], to: "/app/accounts?tab=journal&new=1", area: "accounting", level: "write" },
+  { id: "bank", label: "Banking", combos: [C("KeyB")], to: "/app/banking", area: "banking" },
   { id: "credit", label: "Credit note (sales return)", combos: [{ key: "F8", ctrl: true }], to: "/app/credit-notes/new", area: "sales", level: "write" },
-  { id: "purchase", label: "Purchase bill", combos: [{ key: "F9" }], to: "/app/purchases/new", area: "purchases", level: "write" },
   { id: "debit", label: "Debit note (purchase return)", combos: [{ key: "F9", ctrl: true }], to: "/app/debit-notes/new", area: "purchases", level: "write" },
-  { id: "receipt", label: "Receipt (payment in)", combos: [{ key: "F6" }], to: "/app/payments?new=in", area: "payments", level: "write" },
-  { id: "payment", label: "Payment (payment out)", combos: [{ key: "F5" }], to: "/app/payments?new=out", area: "payments", level: "write" },
-  { id: "journal", label: "Journal voucher", combos: [{ key: "F7" }], to: "/app/accounts?tab=journal&new=1", area: "accounting", level: "write" },
   { id: "contra", label: "Contra (cash ↔ bank) as a journal", combos: [{ key: "F4" }], to: "/app/accounts?tab=journal&new=1", area: "accounting", level: "write" },
 ];
 
@@ -68,14 +74,15 @@ export const GOTO_PAGES: GlobalShortcut[] = [
   { id: "format", label: "Invoice format", combos: [], to: "/app/settings/invoice-format" },
 ];
 
-export const GOTO_COMBOS: Combo[] = [{ key: "KeyG", alt: true }, { key: "KeyK", ctrl: true }];
+export const GOTO_COMBOS: Combo[] = [{ key: "KeyG", ctrl: true }, { key: "KeyG", alt: true }, { key: "KeyK", ctrl: true }];
 export const HELP_COMBOS: Combo[] = [{ key: "Slash", ctrl: true }];
 
 /** What a page can offer to the keyboard. */
 export type PageAction = "create" | "save" | "print";
 export const PAGE_ACTION_COMBOS: Record<PageAction, Combo[]> = {
-  create: [{ key: "KeyC", alt: true }],
-  save: [{ key: "KeyA", ctrl: true }, { key: "KeyS", ctrl: true }],
+  create: [{ key: "KeyN", alt: true }, { key: "KeyC", alt: true }],
+  // Ctrl+S opens a sales invoice, so saving is Ctrl+Enter (or Tally's Ctrl+A).
+  save: [{ key: "Enter", ctrl: true }, { key: "KeyA", ctrl: true }],
   print: [{ key: "KeyP", alt: true }],
 };
 

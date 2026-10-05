@@ -40,6 +40,11 @@ export default function Shortcuts() {
       const dialog = document.querySelector('[role="dialog"]');
       // Inside an open form dialog, Ctrl+A / Ctrl+S accept it, as in Tally. Everything else is the dialog's.
       if (dialog) {
+        // Voucher keys do nothing over a dialog, but mustn't fall through to the browser (Ctrl+S, Ctrl+P).
+        if (VOUCHER_KEYS.some((s) => matches(e, s.combos))) {
+          e.preventDefault();
+          return;
+        }
         if (matches(e, PAGE_ACTION_COMBOS.save)) {
           const form = dialog.querySelector("form");
           if (form) {
@@ -53,8 +58,11 @@ export default function Shortcuts() {
       if (matches(e, HELP_COMBOS) || (e.key === "?" && !isTyping(document.activeElement))) return void (e.preventDefault(), setHelp(true));
       const voucher = VOUCHER_KEYS.find((s) => matches(e, s.combos));
       if (voucher) {
-        e.preventDefault(); // F5 would otherwise reload the page
-        if (allowed(voucher)) navigate(voucher.to);
+        e.preventDefault(); // otherwise the browser saves (Ctrl+S), prints (Ctrl+P) or reloads (F5)
+        if (!allowed(voucher)) return;
+        // Leaving a half-filled invoice by accident would lose it, so ask first.
+        if (/\/(new|edit)$/.test(pathname) && !confirm("Leave this form? Anything not saved will be lost.")) return;
+        navigate(voucher.to);
         return;
       }
       for (const action of ["save", "create", "print"] as const) {
@@ -149,8 +157,8 @@ function GoTo({ entries, go, onClose }: { entries: GlobalShortcut[]; go: (to: st
 function ShortcutHelp({ vouchers }: { vouchers: GlobalShortcut[] }) {
   const rows: [string, Combo[] | string][] = [
     ["Go to any screen or voucher", GOTO_COMBOS],
-    ["Create on this screen (party, item, expense, payment, journal…)", PAGE_ACTION_COMBOS.create],
-    ["Accept / save the form or dialog", PAGE_ACTION_COMBOS.save],
+    ["New on this screen (party, item, expense, payment, journal…)", PAGE_ACTION_COMBOS.create],
+    ["Save the form or dialog", PAGE_ACTION_COMBOS.save],
     ["Print the invoice", PAGE_ACTION_COMBOS.print],
     ["Search this list", "/"],
     ["Back (asks first on a form)", "Esc"],
@@ -165,13 +173,13 @@ function ShortcutHelp({ vouchers }: { vouchers: GlobalShortcut[] }) {
   return (
     <div className="grid gap-6 text-sm sm:grid-cols-2">
       <div>
-        <h3 className="mb-1 text-xs font-semibold uppercase tracking-wide text-slate-500">Vouchers (as in Tally)</h3>
+        <h3 className="mb-1 text-xs font-semibold uppercase tracking-wide text-slate-500">Open a voucher: Ctrl + first letter</h3>
         <table className="w-full"><tbody>{vouchers.map((v) => row(v.label, v.combos))}</tbody></table>
       </div>
       <div>
         <h3 className="mb-1 text-xs font-semibold uppercase tracking-wide text-slate-500">Everywhere</h3>
         <table className="w-full"><tbody>{rows.map(([l, k]) => row(l, k))}</tbody></table>
-        <p className="mt-3 text-xs text-slate-500">On a Mac, F-keys need <kbd>fn</kbd> (or turn on “Use F1, F2… as standard function keys”), and ⌘ works in place of Ctrl. Anything a browser keeps for itself is still one Go To away.</p>
+        <p className="mt-3 text-xs text-slate-500">On a Mac, use ⌘ in place of Ctrl and ⌥ in place of Alt. The Tally function keys shown (F8, F9…) work too; on a Mac they need <kbd>fn</kbd>. Ctrl+P opens a purchase bill, so print with the Print button or Alt+P.</p>
       </div>
     </div>
   );

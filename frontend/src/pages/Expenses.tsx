@@ -1,5 +1,6 @@
 import { Pencil, Plus, Receipt, Search, Trash2 } from "lucide-react";
 import { useEffect, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import { ApplyField, BulkPanel, divider, RowCheck, useBulk, useSelection } from "../components/bulk";
 import MoneyAccountSelect from "../components/MoneyAccountSelect";
 import { MODES } from "../components/PaymentModal";
@@ -69,6 +70,14 @@ export default function Expenses() {
   const [to, setTo] = useState(isoDate());
   const [editing, setEditing] = useState<Expense | null | undefined>(undefined);
   usePageAction("create", () => setEditing(null));
+  // Ctrl+E (new expense) arrives here with ?new=1.
+  const [params, setParams] = useSearchParams();
+  useEffect(() => {
+    if (params.get("new")) {
+      setEditing(null);
+      setParams({}, { replace: true });
+    }
+  }, [params, setParams]);
   const [error, setError] = useState<string | null>(null);
   const [q, setQ] = useState("");
   const { data, error: loadError, loading, reload } = useFetch(() => api<Expense[]>("/expenses", { query: { date_from: from, date_to: to } }), [from, to]);

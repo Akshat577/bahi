@@ -1,10 +1,10 @@
-import { AlertTriangle, ArrowDownLeft, ArrowUpRight, Receipt, ShoppingCart, TrendingUp } from "lucide-react";
+import { AlertTriangle, ArrowDownLeft, ArrowRight, ArrowUpRight, Receipt, Scale, ShoppingCart, TrendingDown, TrendingUp } from "lucide-react";
 import { Link, useNavigate } from "react-router-dom";
 import { Bar, BarChart, CartesianGrid, Legend, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { Badge, Card, Empty, ErrorNote, PageHeader, Spinner, StatCard, Table } from "../components/ui";
 import { api } from "../lib/api";
 import { useAuth } from "../lib/auth";
-import { fmtDate, inr, num } from "../lib/format";
+import { financialYear, fmtDate, inr, isoDate, num } from "../lib/format";
 import { useFetch } from "../lib/hooks";
 import type { InvoiceSummary } from "../lib/types";
 
@@ -24,7 +24,7 @@ const TYPE_LABEL = { sale: "Sale", purchase: "Purchase", estimate: "Estimate", c
 const compact = (v: number) => (v >= 1e5 ? `${(v / 1e5).toFixed(1)}L` : v >= 1e3 ? `${(v / 1e3).toFixed(0)}k` : String(v));
 
 export default function Dashboard() {
-  const { business } = useAuth();
+  const { business, can } = useAuth();
   const navigate = useNavigate();
   const { data, error, loading } = useFetch(() => api<DashboardData>("/reports/dashboard"));
 
@@ -42,6 +42,8 @@ export default function Dashboard() {
         <StatCard label={`Sales in ${month}`} value={inr(data.sales_month)} tone="blue" icon={<TrendingUp className="size-4" />} sub={`${inr(data.received_month)} received`} />
         <StatCard label={`Purchases & expenses`} value={inr(data.purchases_month + data.expenses_month)} tone="amber" icon={<ShoppingCart className="size-4" />} sub={`${inr(data.expenses_month)} in expenses`} />
       </div>
+
+      {can("reports") && <BooksSnapshot />}
 
       <div className="mt-6 grid gap-6 lg:grid-cols-3">
         <Card className="p-5 lg:col-span-2">
@@ -113,5 +115,71 @@ export default function Dashboard() {
         )}
       </Card>
     </>
+  );
+}
+
+interface PnlHead { net_sales: number; gross_profit: number; expense_total: number; net_profit: number }
+interface BsHead { total_assets: number; total_liabilities: number; balanced: boolean; assets: { group: string; total: number }[] }
+
+/** The two statements an owner asks for most, one click from home. Loaded on their own, so the rest of the
+ * dashboard doesn't wait for the books to be added up. */
+function BooksSnapshot() {
+  const fy = financialYear();
+  const today = isoDate();
+  const pnl = useFetch(() => api<PnlHead>("/reports/pnl", { query: { date_from: fy.from, date_to: today } }));
+  const bs = useFetch(() => api<BsHead>("/reports/balance-sheet", { query: { as_of: today } }));
+  const fyLabel = `FY ${fy.from.slice(0, 4)}-${fy.to.slice(2, 4)}`;
+  const cash = bs.data?.assets.find((g) => g.group === "Cash & bank")?.total ?? 0;
+  const profit = pnl.data?.net_profit ?? 0;
+
+  const tile = "group block rounded-xl border border-slate-200 bg-white p-5 shadow-sm transition hover:border-brand-300 hover:shadow";
+  const line = (label: string, value: number) => (
+    <div className="flex justify-between gap-3"><span className="text-slate-500">{label}</span><span className="tabular-nums text-slate-800">{inr(value)}</span></div>
+  );
+  return (
+    <div className="mt-6 grid gap-4 md:grid-cols-2">
+      <Link to="/app/reports?tab=pnl" className={tile}>
+        <div className="flex items-center justify-between">
+          <h2 className="flex items-center gap-2 font-semibold text-slate-900">
+            {profit < 0 ? <TrendingDown className="size-4 text-red-600" /> : <TrendingUp className="size-4 text-emerald-600" />} Profit & Loss
+          </h2>
+          <span className="text-xs text-slate-500">{fyLabel}, till today</span>
+        </div>
+        {pnl.loading && !pnl.data ? <p className="mt-4 text-sm text-slate-400">Adding up…</p> : pnl.error ? <ErrorNote message={pnl.error} /> : (
+          <>
+            <p className={`mt-3 text-2xl font-bold tabular-nums ${profit < 0 ? "text-red-600" : "text-emerald-700"}`}>{inr(Math.abs(profit))}</p>
+            <p className="text-xs text-slate-500">{profit < 0 ? "Net loss" : "Net profit"}</p>
+            <div className="mt-3 space-y-1 text-sm">
+              {line("Sales (net of returns)", pnl.data!.net_sales)}
+              {line("Gross profit", pnl.data!.gross_profit)}
+              {line("Expenses", pnl.data!.expense_total)}
+            </div>
+          </>
+        )}
+        <p className="mt-4 flex items-center gap-1 text-sm font-medium text-brand-700">Open Profit & Loss <ArrowRight className="size-4 transition group-hover:translate-x-0.5" /></p>
+      </Link>
+
+      <Link to="/app/reports?tab=bs" className={tile}>
+        <div className="flex items-center justify-between">
+          <h2 className="flex items-center gap-2 font-semibold text-slate-900"><Scale className="size-4 text-brand-700" /> Balance Sheet</h2>
+          <span className="text-xs text-slate-500">as on {fmtDate(today)}</span>
+        </div>
+        {bs.loading && !bs.data ? <p className="mt-4 text-sm text-slate-400">Adding up…</p> : bs.error ? <ErrorNote message={bs.error} /> : (
+          <>
+            <p className="mt-3 text-2xl font-bold tabular-nums text-slate-900">{inr(bs.data!.total_assets)}</p>
+            <p className="text-xs text-slate-500">Total assets</p>
+            <div className="mt-3 space-y-1 text-sm">
+              {line("Capital & liabilities", bs.data!.total_liabilities)}
+              {line("Cash & bank", cash)}
+              <div className="flex justify-between gap-3">
+                <span className="text-slate-500">Status</span>
+                {bs.data!.balanced ? <Badge tone="paid">Balanced</Badge> : <Badge tone="overdue">Doesn't balance</Badge>}
+              </div>
+            </div>
+          </>
+        )}
+        <p className="mt-4 flex items-center gap-1 text-sm font-medium text-brand-700">Open Balance Sheet <ArrowRight className="size-4 transition group-hover:translate-x-0.5" /></p>
+      </Link>
+    </div>
   );
 }

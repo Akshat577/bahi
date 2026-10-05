@@ -1,5 +1,5 @@
 import {
-  BarChart3, Building2, FileCheck2, FileText, History, Landmark, LayoutDashboard, LogOut, Menu, Package, Plus, Receipt, Settings, ShoppingCart, Undo2, UserCog, Users, Lock, Wallet, X, ClipboardList, Briefcase, ArrowRightLeft, MailWarning,
+  BarChart3, Building2, FileCheck2, FileText, History, Landmark, LayoutDashboard, LogOut, Menu, Package, Plus, Receipt, Settings, ShoppingCart, Undo2, UserCog, Users, Lock, Wallet, X, ClipboardList, Briefcase, ArrowRightLeft, MailWarning, TrendingUp, Scale,
 } from "lucide-react";
 import { useState } from "react";
 import { Link, NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
@@ -12,8 +12,13 @@ import ErrorBoundary from "./ErrorBoundary";
 import Logo from "./Logo";
 import { cx } from "./ui";
 import Shortcuts from "./Shortcuts";
+import { comboLabel, VOUCHER_KEYS } from "../lib/shortcuts";
 
-type NavItem = { to: string; label: string; icon: typeof FileText; end?: boolean; area?: Area; clients?: boolean };
+type NavItem = { to: string; label: string; icon: typeof FileText; end?: boolean; area?: Area; clients?: boolean; tab?: string };
+
+// The P&L and balance sheet are tabs of the Reports page with their own sidebar entries, so which entry is
+// highlighted depends on the ?tab= too, not just the path.
+const SHORTCUT_TABS = ["pnl", "bs"];
 
 // Grouped like a ledger book: day-to-day billing first, then the books, then admin.
 const NAV: { heading?: string; items: NavItem[] }[] = [
@@ -38,6 +43,8 @@ const NAV: { heading?: string; items: NavItem[] }[] = [
     { to: "/app/banking", label: "Banking", icon: Building2, area: "banking" },
     { to: "/app/accounts", label: "Accounts", icon: Landmark, area: "accounting" },
     { to: "/app/gst", label: "GST Returns", icon: FileCheck2, area: "gst" },
+    { to: "/app/reports?tab=pnl", label: "Profit & Loss", icon: TrendingUp, area: "reports", tab: "pnl" },
+    { to: "/app/reports?tab=bs", label: "Balance Sheet", icon: Scale, area: "reports", tab: "bs" },
     { to: "/app/reports", label: "Reports", icon: BarChart3, area: "reports" },
     { to: "/app/tally", label: "Tally", icon: ArrowRightLeft, area: "reports" },
   ] },
@@ -78,7 +85,7 @@ function VerifyBanner() {
 export default function Layout() {
   const { user, business, me, can, logout, switchBusiness } = useAuth();
   const [open, setOpen] = useState(false);
-  const { pathname } = useLocation();
+  const { pathname, search } = useLocation();
   const navigate = useNavigate();
   // Clients is a chartered accountant's page: only shown to someone who is the CA on some business.
   const isCa = !!me?.businesses.some((b) => b.role === "ca");
@@ -114,18 +121,22 @@ export default function Layout() {
         {nav.map((group, gi) => (
           <div key={gi} className={gi ? "pt-3" : ""}>
             {group.heading && <p className="px-3 pb-1 text-[11px] font-semibold uppercase tracking-wider text-slate-500">{group.heading}</p>}
-            {group.items.map(({ to, label, icon: Icon, end }) => (
+            {group.items.map(({ to, label, icon: Icon, end, tab }) => (
               <NavLink
                 key={to}
                 to={to}
                 end={end}
                 onClick={() => setOpen(false)}
-                className={({ isActive }) =>
-                  cx(
+                className={({ isActive }) => {
+                  const reportTab = new URLSearchParams(search).get("tab") ?? "pnl";
+                  const active = tab
+                    ? isActive && reportTab === tab
+                    : isActive && !(to === "/app/reports" && SHORTCUT_TABS.includes(reportTab));
+                  return cx(
                     "flex items-center gap-3 rounded-lg px-3 py-1.5 text-sm transition-colors",
-                    isActive ? "bg-brand-700 text-white" : "hover:bg-slate-800 hover:text-white",
-                  )
-                }
+                    active ? "bg-brand-700 text-white" : "hover:bg-slate-800 hover:text-white",
+                  );
+                }}
               >
                 <Icon className="size-4" />
                 {label}
@@ -168,10 +179,10 @@ export default function Layout() {
         {!isForm && (
           <>
             {can("purchases", "write") && <Link to="/app/purchases/new" className="hidden sm:inline-flex items-center gap-1.5 rounded-full border border-slate-300 px-3.5 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-50">
-              <Plus className="size-4" /> Add Purchase <kbd className="ml-0.5 hidden font-mono text-[10px] text-slate-400 lg:inline">F9</kbd>
+              <Plus className="size-4" /> Add Purchase <kbd className="ml-0.5 hidden font-mono text-[10px] text-slate-400 lg:inline">{comboLabel(VOUCHER_KEYS[1].combos[0])}</kbd>
             </Link>}
             {can("sales", "write") && <Link to="/app/sales/new" className="inline-flex items-center gap-1.5 rounded-full bg-brand-700 px-3.5 py-1.5 text-sm font-medium text-white hover:bg-brand-800">
-              <Plus className="size-4" /> Add Sale <kbd className="ml-0.5 hidden font-mono text-[10px] text-brand-200 lg:inline">F8</kbd>
+              <Plus className="size-4" /> Add Sale <kbd className="ml-0.5 hidden font-mono text-[10px] text-brand-200 lg:inline">{comboLabel(VOUCHER_KEYS[0].combos[0])}</kbd>
             </Link>}
           </>
         )}
