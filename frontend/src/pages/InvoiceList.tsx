@@ -1,5 +1,6 @@
 import { ArrowRightLeft, Download, FileText, IndianRupee, Plus, Search, Trash2 } from "lucide-react";
 import { useEffect, useState } from "react";
+import ScanBill from "../components/ScanBill";
 import { Link, useNavigate } from "react-router-dom";
 import { BulkPanel, divider, RowCheck, useBulk, useSelection } from "../components/bulk";
 import { MODES } from "../components/PaymentModal";
@@ -22,6 +23,7 @@ export const DOC = {
 
 export default function InvoiceList({ type }: { type: InvoiceType }) {
   const goNew = useNavigate();
+  const [scanError, setScanError] = useState<string | null>(null);
   usePageAction("create", () => goNew(`${DOC[type].path}/new`));
   const doc = DOC[type];
   const navigate = useNavigate();
@@ -63,10 +65,14 @@ export default function InvoiceList({ type }: { type: InvoiceType }) {
         actions={
           <>
             <Button variant="secondary" onClick={exportCsv} disabled={!rows.length}><Download className="size-4" /> Export</Button>
+            {type === "purchase" && can("purchases", "write") && (
+              <ScanBill onError={setScanError} onScanned={(scanned) => goNew("/app/purchases/new", { state: { scanned } })} />
+            )}
             <Link to={`${doc.path}/new`}><Button><Plus className="size-4" /> New {doc.one.toLowerCase()}</Button></Link>
           </>
         }
       />
+      {scanError && <div className="mb-4"><ErrorNote message={scanError} /></div>}
       <div className="mb-5 grid gap-4 sm:grid-cols-3">
         <StatCard label="Total" value={inr(total)} tone="blue" sub={`${rows.length} document${rows.length === 1 ? "" : "s"}`} />
         {doc.settles && (

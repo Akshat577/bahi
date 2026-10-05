@@ -42,3 +42,18 @@ STATES = [
 
 def state_for_code(code: str) -> str | None:
     return next((s for s in STATES if s.startswith(code + "-")), None)
+
+
+def state_by_name(name: str | None) -> str | None:
+    """'Maharashtra', 'MAHARASHTRA (27)' or '27' → '27-Maharashtra'; None when it isn't recognisable."""
+    if not name:
+        return None
+    text = name.strip().lower()
+    digits = "".join(c for c in text if c.isdigit())
+    if len(digits) == 2 and (found := state_for_code(digits)):
+        return found
+    letters = " ".join("".join(c if c.isalpha() else " " for c in text).split())
+    for s in STATES:
+        if s.split("-", 1)[1].lower() == letters:
+            return s
+    return None

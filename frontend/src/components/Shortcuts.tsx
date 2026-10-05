@@ -5,7 +5,7 @@ import { useLocation, useNavigate } from "react-router-dom";
 import { useAuth } from "../lib/auth";
 import { matchesSearch } from "../lib/search";
 import {
-  comboLabel, GOTO_COMBOS, GOTO_PAGES, HELP_COMBOS, matches, PAGE_ACTION_COMBOS, runPageAction, VOUCHER_KEYS,
+  comboLabel, GOTO_COMBOS, GOTO_PAGES, HELP_COMBOS, isLetterCombo, matches, PAGE_ACTION_COMBOS, runPageAction, VOUCHER_KEYS,
   type Combo, type GlobalShortcut,
 } from "../lib/shortcuts";
 import { cx, Modal } from "./ui";
@@ -155,31 +155,56 @@ function GoTo({ entries, go, onClose }: { entries: GlobalShortcut[]; go: (to: st
 }
 
 function ShortcutHelp({ vouchers }: { vouchers: GlobalShortcut[] }) {
-  const rows: [string, Combo[] | string][] = [
-    ["Go to any screen or voucher", GOTO_COMBOS],
-    ["New on this screen (party, item, expense, payment, journal…)", PAGE_ACTION_COMBOS.create],
+  const kbd = (label: string) => <kbd className="rounded border border-slate-300 bg-slate-50 px-1.5 py-0.5 font-mono text-[11px] text-slate-700">{label}</kbd>;
+  const keys = (combos: Combo[]) => combos.length ? <Keys combos={combos} /> : <span className="text-slate-300">—</span>;
+  const general: [string, Combo[] | string][] = [
+    ["Go to any screen or report", GOTO_COMBOS.slice(0, 2)],
     ["Save the form or dialog", PAGE_ACTION_COMBOS.save],
+    ["New on this screen (party, item, expense…)", PAGE_ACTION_COMBOS.create],
     ["Print the invoice", PAGE_ACTION_COMBOS.print],
-    ["Search this list", "/"],
-    ["Back (asks first on a form)", "Esc"],
-    ["This list", HELP_COMBOS],
+    ["Search the list on screen", "/"],
+    ["Go back (asks first on a form)", "Esc"],
+    ["Show this list", HELP_COMBOS],
   ];
-  const row = (label: string, keys: Combo[] | string) => (
-    <tr key={label} className="border-b border-slate-100 last:border-0">
-      <td className="py-1.5 pr-4 text-slate-700">{label}</td>
-      <td className="py-1.5 text-right">{typeof keys === "string" ? <kbd className="rounded border border-slate-300 bg-slate-50 px-1.5 py-0.5 font-mono text-[11px] text-slate-600">{keys}</kbd> : <Keys combos={keys} />}</td>
-    </tr>
-  );
   return (
-    <div className="grid gap-6 text-sm sm:grid-cols-2">
+    <div className="grid gap-6 text-sm md:grid-cols-[1.15fr_1fr]">
       <div>
-        <h3 className="mb-1 text-xs font-semibold uppercase tracking-wide text-slate-500">Open a voucher: Ctrl + first letter</h3>
-        <table className="w-full"><tbody>{vouchers.map((v) => row(v.label, v.combos))}</tbody></table>
+        <h3 className="mb-1 text-xs font-semibold uppercase tracking-wide text-slate-500">Open a voucher: Ctrl + its first letter</h3>
+        <table className="w-full">
+          <thead>
+            <tr className="text-left text-[11px] uppercase tracking-wide text-slate-400">
+              <th className="py-1 font-medium" />
+              <th className="py-1 text-right font-medium">Shortcut</th>
+              <th className="py-1 pl-3 text-right font-medium">Tally key</th>
+            </tr>
+          </thead>
+          <tbody>
+            {vouchers.map((v) => (
+              <tr key={v.id} className="border-t border-slate-100">
+                <td className="py-1.5 pr-3 text-slate-700">{v.label}</td>
+                <td className="py-1.5 text-right">{keys(v.combos.filter(isLetterCombo))}</td>
+                <td className="py-1.5 pl-3 text-right">{keys(v.combos.filter((c) => !isLetterCombo(c)))}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
       </div>
       <div>
-        <h3 className="mb-1 text-xs font-semibold uppercase tracking-wide text-slate-500">Everywhere</h3>
-        <table className="w-full"><tbody>{rows.map(([l, k]) => row(l, k))}</tbody></table>
-        <p className="mt-3 text-xs text-slate-500">On a Mac, use ⌘ in place of Ctrl and ⌥ in place of Alt. The Tally function keys shown (F8, F9…) work too; on a Mac they need <kbd>fn</kbd>. Ctrl+P opens a purchase bill, so print with the Print button or Alt+P.</p>
+        <h3 className="mb-1 text-xs font-semibold uppercase tracking-wide text-slate-500">Anywhere</h3>
+        <table className="w-full">
+          <tbody>
+            {general.map(([label, k]) => (
+              <tr key={label} className="border-t border-slate-100 first:border-0">
+                <td className="py-1.5 pr-3 text-slate-700">{label}</td>
+                <td className="py-1.5 text-right">{typeof k === "string" ? kbd(k) : <Keys combos={k} />}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        <ul className="mt-3 space-y-1 text-xs text-slate-500">
+          <li>Ctrl+P opens a purchase bill, so print with the Print button or Alt+P.</li>
+          <li>On a Mac: ⌘ works for Ctrl and Option for Alt; F-keys need the fn key.</li>
+        </ul>
       </div>
     </div>
   );

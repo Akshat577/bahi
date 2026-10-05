@@ -91,12 +91,14 @@ export function matches(e: KeyboardEvent, combos: Combo[]) {
   return combos.some((c) => e.code === c.key && !!c.ctrl === ctrl && !!c.alt === e.altKey && !!c.shift === e.shiftKey);
 }
 
-const IS_MAC = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform);
-
+/** Labels are always written the Windows way (Ctrl, Alt). On a Mac, ⌘ and Option work too (see `matches`). */
 export function comboLabel(c: Combo) {
   const key = c.key.replace(/^Key/, "").replace("Slash", "/");
-  return [c.ctrl && (IS_MAC ? "⌘" : "Ctrl"), c.alt && (IS_MAC ? "⌥" : "Alt"), c.shift && "Shift", key].filter(Boolean).join("+");
+  return [c.ctrl && "Ctrl", c.alt && "Alt", c.shift && "Shift", key].filter(Boolean).join("+");
 }
+
+/** A voucher's easy-to-remember key (Ctrl + a letter), as opposed to its Tally function key. */
+export const isLetterCombo = (c: Combo) => c.key.startsWith("Key") && !!c.ctrl;
 
 // --- page actions: the newest page to register an action handles it ---
 

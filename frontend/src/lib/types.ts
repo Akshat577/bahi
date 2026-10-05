@@ -220,3 +220,18 @@ export interface Me {
   can_lock: boolean;
   businesses: { id: number; name: string; role: string }[];
 }
+
+/** A purchase read from a photo or PDF of a supplier's bill. Not saved: it fills the purchase form. */
+export interface BillDraft {
+  supplier: { name: string | null; gstin: string | null; state: string | null; address: string | null; phone: string | null; email: string | null };
+  party_id: number | null;
+  number: string | null;
+  date: string;
+  due_date: string | null;
+  place_of_supply: string | null;
+  lines: { item_id: number | null; name: string; hsn: string | null; qty: number; unit: string | null; rate: number; discount_pct: number; tax_rate: number }[];
+  bill_total: number | null;
+  computed_total: number;
+  warnings: string[];
+  duplicate: { id: number; number: string } | null;
+}

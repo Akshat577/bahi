@@ -13,13 +13,15 @@ const blank = (type: Party["party_type"]): Form => ({
 });
 
 export default function PartyModal({
-  open, onClose, onSaved, party, defaultType = "customer",
+  open, onClose, onSaved, party, defaultType = "customer", initial,
 }: {
   open: boolean;
   onClose: () => void;
   onSaved: (p: Party) => void;
   party?: Party | null;
   defaultType?: Party["party_type"];
+  /** Starting values for a new party, e.g. a supplier read from a scanned bill. */
+  initial?: Partial<Record<"name" | "gstin" | "state" | "address" | "phone" | "email", string | null>>;
 }) {
   const [form, setForm] = useState<Form>(blank(defaultType));
   const [error, setError] = useState<string | null>(null);
@@ -49,8 +51,9 @@ export default function PartyModal({
     setForm(
       party
         ? { ...party, opening: party.opening_balance ? String(Math.abs(party.opening_balance)) : "", direction: party.opening_balance < 0 ? "pay" : "receive" }
-        : blank(defaultType),
+        : { ...blank(defaultType), ...Object.fromEntries(Object.entries(initial ?? {}).filter(([, v]) => v)) },
     );
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, party, defaultType]);
 
   const set = <K extends keyof Form>(k: K, v: Form[K]) => {

@@ -1,8 +1,9 @@
-import { ArrowLeft, Plus, Trash2, UserPlus } from "lucide-react";
+import { AlertTriangle, ArrowLeft, CheckCircle2, FileText, Plus, Trash2, UserPlus } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
-import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
+import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import MoneyAccountSelect from "../components/MoneyAccountSelect";
 import PartyModal from "../components/PartyModal";
+import ScanBill, { type Scanned } from "../components/ScanBill";
 import { MODES } from "../components/PaymentModal";
 import { Button, Card, ErrorNote, Field, Input, PageHeader, Select, Spinner, Textarea } from "../components/ui";
 import { api } from "../lib/api";
@@ -54,6 +55,10 @@ export default function InvoiceForm({ type: typeProp }: { type?: InvoiceType }) 
   const [against, setAgainst] = useState<string>(params.get("against") ?? "");
   const [partyDocs, setPartyDocs] = useState<InvoiceSummary[]>([]);
   const [addingParty, setAddingParty] = useState(false);
+  // A supplier's bill read by AI: what it said, and the photo to check the form against.
+  const [scanned, setScanned] = useState<Scanned | null>(null);
+  const [partyInitial, setPartyInitial] = useState<Scanned["draft"]["supplier"] | undefined>(undefined);
+  const location = useLocation();
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
@@ -89,6 +94,12 @@ export default function InvoiceForm({ type: typeProp }: { type?: InvoiceType }) 
         } else {
           const pre = p.find((x) => String(x.id) === params.get("party"));
           setPos(pre?.state ?? business?.state ?? "");
+          // Arrived from "Scan bill" on the purchases list.
+          const fromScan = (location.state as { scanned?: Scanned } | null)?.scanned;
+          if (fromScan && typeProp === "purchase") {
+            applyScan(fromScan);
+            navigate(location.pathname, { replace: true, state: null }); // a refresh shouldn't re-apply it
+          }
         }
       })
       .then(() => {
@@ -107,6 +118,20 @@ export default function InvoiceForm({ type: typeProp }: { type?: InvoiceType }) 
     if (!isNote || !partyId) return setPartyDocs([]);
     api<InvoiceSummary[]>("/invoices", { query: { type: againstType, party_id: partyId } }).then(setPartyDocs).catch(() => setPartyDocs([]));
   }, [isNote, partyId, againstType]);
+
+  function applyScan(s: Scanned) {
+    const d = s.draft;
+    setScanned(s);
+    setPartyId(d.party_id ? String(d.party_id) : "");
+    setNumber(d.number ?? "");
+    setDate(d.date);
+    setDueDate(d.due_date ?? addDays(d.date, 15));
+    setPos(d.place_of_supply ?? business?.state ?? "");
+    setLines(d.lines.map((l) => ({
+      key: nextKey++, item_id: l.item_id, name: l.name, hsn: l.hsn ?? "", unit: l.unit ?? "",
+      qty: String(l.qty), rate: String(l.rate), discount_pct: l.discount_pct ? String(l.discount_pct) : "", tax_rate: String(l.tax_rate),
+    })));
+  }
 
   async function copyFrom(invoiceId: string) {
     const src = await api<Invoice>(`/invoices/${invoiceId}`);
@@ -185,7 +210,19 @@ export default function InvoiceForm({ type: typeProp }: { type?: InvoiceType }) 
       <Link to={existing ? `/app/invoices/${existing.id}` : doc.path} className="mb-3 inline-flex items-center gap-1 text-sm text-slate-500 hover:text-slate-800">
         <ArrowLeft className="size-4" /> Back
       </Link>
-      <PageHeader title={existing ? `Edit ${doc.one.toLowerCase()} ${existing.number}` : `New ${doc.one.toLowerCase()}`} />
+      <PageHeader
+        title={existing ? `Edit ${doc.one.toLowerCase()} ${existing.number}` : `New ${doc.one.toLowerCase()}`}
+        actions={type === "purchase" && !existing ? <ScanBill onScanned={applyScan} onError={setError} /> : undefined}
+      />
+      {scanned && (
+        <ScanReview
+          scanned={scanned}
+          formTotal={totals.total}
+          hasParty={!!partyId}
+          onAddSupplier={() => { setPartyInitial(scanned.draft.supplier); setAddingParty(true); }}
+          onClose={() => setScanned(null)}
+        />
+      )}
 
       <Card className="p-5">
         <div className="grid gap-4 md:grid-cols-4">
@@ -351,7 +388,8 @@ export default function InvoiceForm({ type: typeProp }: { type?: InvoiceType }) 
 
       <PartyModal
         open={addingParty}
-        onClose={() => setAddingParty(false)}
+        initial={partyInitial}
+        onClose={() => { setAddingParty(false); setPartyInitial(undefined); }}
         defaultType={type === "purchase" ? "supplier" : "customer"}
         onSaved={(p) => {
           setParties((ps) => [...ps, p].sort((a, b) => a.name.localeCompare(b.name)));
@@ -360,5 +398,46 @@ export default function InvoiceForm({ type: typeProp }: { type?: InvoiceType }) 
         }}
       />
     </>
+  );
+}
+
+/** Shown after a bill is scanned: what to check, and the bill itself beside the form. */
+function ScanReview({ scanned, formTotal, hasParty, onAddSupplier, onClose }: {
+  scanned: Scanned; formTotal: number; hasParty: boolean; onAddSupplier: () => void; onClose: () => void;
+}) {
+  const d = scanned.draft;
+  const matches = d.bill_total == null || Math.abs(d.bill_total - formTotal) <= 1;
+  return (
+    <Card className="mb-5 grid gap-5 p-5 lg:grid-cols-[1fr_280px]">
+      <div className="space-y-3 text-sm">
+        <div className="flex items-start justify-between gap-3">
+          <p className="font-medium text-slate-900">Filled in from the scanned bill. Check each line against the bill, then save (Ctrl+Enter).</p>
+          <button type="button" onClick={onClose} className="text-xs text-slate-400 hover:text-slate-700">Hide</button>
+        </div>
+        {!hasParty && d.supplier.name && (
+          <div className="flex flex-wrap items-center gap-2 rounded-lg bg-brand-50 px-3 py-2 text-brand-900">
+            <span>New supplier on the bill: <b>{d.supplier.name}</b>{d.supplier.gstin ? ` (${d.supplier.gstin})` : ""}</span>
+            <Button size="sm" onClick={onAddSupplier}><UserPlus className="size-3.5" /> Add supplier</Button>
+          </div>
+        )}
+        {d.bill_total != null && (
+          <p className={matches ? "flex items-center gap-1.5 text-emerald-700" : "flex items-center gap-1.5 font-medium text-red-600"}>
+            {matches ? <CheckCircle2 className="size-4" /> : <AlertTriangle className="size-4" />}
+            Bill total {inr(d.bill_total)} · this form {inr(formTotal)}
+          </p>
+        )}
+        {d.warnings.length > 0 && (
+          <ul className="space-y-1 rounded-lg bg-amber-50 px-3 py-2 text-amber-900">
+            {d.warnings.map((w) => <li key={w} className="flex gap-1.5"><AlertTriangle className="mt-0.5 size-3.5 shrink-0" />{w}</li>)}
+          </ul>
+        )}
+        {d.duplicate && <Link to={`/app/invoices/${d.duplicate.id}`} className="inline-block text-brand-700 hover:underline">Open the bill already saved ({d.duplicate.number})</Link>}
+      </div>
+      <a href={scanned.preview} target="_blank" rel="noreferrer" className="block overflow-hidden rounded-lg border border-slate-200 bg-slate-50" title="Open full size">
+        {scanned.isPdf
+          ? <span className="flex h-40 flex-col items-center justify-center gap-1 text-slate-500"><FileText className="size-8" /> Open the PDF</span>
+          : <img src={scanned.preview} alt="Scanned bill" className="max-h-72 w-full object-contain" />}
+      </a>
+    </Card>
   );
 }

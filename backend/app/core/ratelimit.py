@@ -52,4 +52,5 @@ REGISTER = RateLimit(10, 60 * 60, "sign-ups from this network")  # per IP
 GSTIN_LOOKUP = RateLimit(60, 60 * 60, "GSTIN lookups")  # per business: they spend paid credits
 FORGOT_PASSWORD = RateLimit(5, 60 * 60, "password reset requests")  # per email and per IP
 VERIFY_RESEND = RateLimit(5, 60 * 60, "verification emails")  # per user
+BILL_SCAN = RateLimit(60, 60 * 60, "bill scans")  # per business: AI reads cost money
 STATEMENT_IMPORT = RateLimit(30, 60 * 60, "statement imports")  # per business: AI reads cost money

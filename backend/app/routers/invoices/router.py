@@ -1,14 +1,16 @@
 from datetime import date
 from typing import Literal
 
-from fastapi import APIRouter, Depends, Response
+from fastapi import APIRouter, Depends, File, Response, UploadFile
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
+from app.core.errors import PayloadTooLarge
 from app.core.security import get_business
 from app.db.models import Business
 from app.db.session import get_db
 from app.routers.common import run_bulk
+from app.routers.invoices import scan
 from app.routers.invoices import service as inv_svc
 from app.routers.invoices.schemas import InvoiceIn, InvoiceOut, InvoiceSummary, InvoiceUpdate
 from app.shared.permissions import WRITE, require
@@ -32,6 +34,16 @@ def list_invoices(
     return inv_svc.list_invoices(
         db, business, type=type, party_id=party_id, status=status, q=q, date_from=date_from, date_to=date_to
     )
+
+
+@router.post("/scan-bill")
+def scan_bill(file: UploadFile = File(...), business: Business = Depends(get_business), db: Session = Depends(get_db)):
+    """Read a supplier's bill (photo or PDF) into a draft purchase. Nothing is saved: the draft opens in the
+    purchase form to be checked first."""
+    raw = file.file.read(scan.MAX_BILL + 1)  # never hold more than the cap in memory
+    if len(raw) > scan.MAX_BILL:
+        raise PayloadTooLarge("The file is larger than 10 MB")
+    return scan.read_bill(db, business, raw)
 
 
 @router.post("", response_model=InvoiceOut, status_code=201)

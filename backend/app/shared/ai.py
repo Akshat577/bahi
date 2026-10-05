@@ -60,9 +60,7 @@ def _generate(contents: list, schema, thinking: bool = True):
             return result
         busy = True
     if busy:
-        raise AIError(
-            "The AI service is busy right now. Try again in a minute, or upload the CSV/Excel version of the statement."
-        )
+        raise AIError("The AI service is busy right now. Try again in a minute.")
 
 
 RETRY_PAUSES = (0, 10, 30)  # free-tier quotas reset per minute
@@ -207,3 +205,67 @@ def categorise(
     )
     result = _generate([prompt], list[_Guess], thinking=False)
     return [g.model_dump() if isinstance(g, BaseModel) else g for g in result]
+
+
+# --- purchase bills ---
+
+
+class _BillLine(BaseModel):
+    description: str
+    hsn: str | None = None
+    quantity: float | None = None
+    unit: str | None = None
+    rate: float | None = None  # unit price as printed
+    discount_percent: float | None = None
+    gst_rate: float | None = None  # total GST % for the line: CGST% + SGST%, or IGST%
+    amount: float | None = None  # the line's amount as printed
+
+
+class _Party(BaseModel):
+    name: str | None = None
+    gstin: str | None = None
+    address: str | None = None
+    state: str | None = None
+    phone: str | None = None
+    email: str | None = None
+
+
+class _Bill(BaseModel):
+    supplier: _Party
+    invoice_number: str | None = None
+    invoice_date: str | None = None  # YYYY-MM-DD
+    due_date: str | None = None
+    lines: list[_BillLine]
+    rates_include_gst: bool = False
+    taxable_total: float | None = None
+    cgst: float | None = None
+    sgst: float | None = None
+    igst: float | None = None
+    round_off: float | None = None
+    grand_total: float | None = None
+
+
+BILL_PROMPT = """You are reading a purchase bill (a GST tax invoice) that a supplier in India issued to the buyer
+"{business}"{gstin}. Read it exactly as printed; never invent a value, use null when it isn't there.
+- supplier: the SELLER who issued the bill (its name, GSTIN, address, state, phone, email). Not the buyer.
+- invoice_number and invoice_date of the bill. Dates as YYYY-MM-DD; Indian bills write dates day-first
+  (03/04/2026 is 3 April 2026).
+- lines: every item row, in order. description as printed; hsn (HSN/SAC code); quantity; unit (PCS, KG, NOS...);
+  rate = the unit price as printed; discount_percent if printed; gst_rate = the line's total GST percent
+  (CGST% + SGST%, or IGST%); amount = the line amount as printed.
+  If only a line amount and quantity are printed, rate = amount / quantity.
+- rates_include_gst: true only if the rate column already includes GST (common on retail bills).
+- Totals as printed: taxable_total, cgst, sgst, igst, round_off, grand_total.
+- Skip rows that are not items: subtotals, tax lines, freight shown only in totals, bank details, notes."""
+
+
+def extract_bill(content: bytes, mime_type: str, business: str, gstin: str | None) -> dict:
+    """Read a supplier's bill (photo or PDF) into structured fields. The caller checks and cleans them."""
+    from google.genai import types
+
+    if not available():
+        raise AIError("Reading bills needs AI. Add GEMINI_API_KEY to backend/.env.")
+    prompt = BILL_PROMPT.format(business=business, gstin=f" (GSTIN {gstin})" if gstin else "")
+    # Copying a printed table needs no step-by-step reasoning; without it the read is much faster, same result.
+    result = _generate([types.Part.from_bytes(data=content, mime_type=mime_type), prompt], _Bill, thinking=False)
+    return result.model_dump() if isinstance(result, BaseModel) else result
