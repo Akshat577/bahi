@@ -11,6 +11,7 @@ import type { Area } from "../lib/types";
 import ErrorBoundary from "./ErrorBoundary";
 import Logo from "./Logo";
 import { cx } from "./ui";
+import Shortcuts from "./Shortcuts";
 
 type NavItem = { to: string; label: string; icon: typeof FileText; end?: boolean; area?: Area; clients?: boolean };
 
@@ -163,13 +164,14 @@ export default function Layout() {
           <Menu className="size-5" />
         </button>
         <div className="flex-1" />
+        <Shortcuts />
         {!isForm && (
           <>
             {can("purchases", "write") && <Link to="/app/purchases/new" className="hidden sm:inline-flex items-center gap-1.5 rounded-full border border-slate-300 px-3.5 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-50">
-              <Plus className="size-4" /> Add Purchase
+              <Plus className="size-4" /> Add Purchase <kbd className="ml-0.5 hidden font-mono text-[10px] text-slate-400 lg:inline">F9</kbd>
             </Link>}
             {can("sales", "write") && <Link to="/app/sales/new" className="inline-flex items-center gap-1.5 rounded-full bg-brand-700 px-3.5 py-1.5 text-sm font-medium text-white hover:bg-brand-800">
-              <Plus className="size-4" /> Add Sale
+              <Plus className="size-4" /> Add Sale <kbd className="ml-0.5 hidden font-mono text-[10px] text-brand-200 lg:inline">F8</kbd>
             </Link>}
           </>
         )}

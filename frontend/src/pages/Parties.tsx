@@ -10,6 +10,7 @@ import { STATES } from "../lib/states";
 import { inr } from "../lib/format";
 import { useFetch } from "../lib/hooks";
 import type { Party } from "../lib/types";
+import { usePageAction } from "../lib/shortcuts";
 
 export function BalanceText({ value }: { value: number }) {
   if (Math.abs(value) < 0.005) return <span className="text-slate-400">Settled</span>;
@@ -25,6 +26,7 @@ export default function Parties() {
   const [q, setQ] = useState("");
   const [type, setType] = useState("");
   const [adding, setAdding] = useState(false);
+  usePageAction("create", () => setAdding(true));
   const { data, error, loading, reload } = useFetch(() => api<Party[]>("/parties"));
   const { can } = useAuth();
   const sel = useSelection();

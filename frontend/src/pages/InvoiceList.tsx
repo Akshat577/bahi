@@ -9,6 +9,7 @@ import { useAuth } from "../lib/auth";
 import { downloadCsv, fmtDate, inr, isoDate } from "../lib/format";
 import { useFetch } from "../lib/hooks";
 import type { Account, InvoiceSummary, InvoiceType, PaymentMode } from "../lib/types";
+import { usePageAction } from "../lib/shortcuts";
 
 /** `settles`: the document carries its own balance and takes payments (notes settle through the party). */
 export const DOC = {
@@ -20,6 +21,8 @@ export const DOC = {
 } as const;
 
 export default function InvoiceList({ type }: { type: InvoiceType }) {
+  const goNew = useNavigate();
+  usePageAction("create", () => goNew(`${DOC[type].path}/new`));
   const doc = DOC[type];
   const navigate = useNavigate();
   const [q, setQ] = useState("");

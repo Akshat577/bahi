@@ -9,10 +9,12 @@ import { GST_RATES, UNITS } from "../lib/gst";
 import { inr, num } from "../lib/format";
 import { useFetch } from "../lib/hooks";
 import type { Item } from "../lib/types";
+import { usePageAction } from "../lib/shortcuts";
 
 export default function Items() {
   const [q, setQ] = useState("");
   const [editing, setEditing] = useState<Item | null | undefined>(undefined);
+  usePageAction("create", () => setEditing(null));
   const [error, setError] = useState<string | null>(null);
   const { data, error: loadError, loading, reload } = useFetch(() => api<Item[]>("/items"));
   const { can } = useAuth();

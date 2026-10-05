@@ -19,6 +19,22 @@ def _fields(obj, names: list[str]) -> dict:
     return {n: _v(getattr(obj, n)) for n in names}
 
 
+def _format_summary(fmt: dict | None) -> str | None:
+    """The invoice format in a few words; images are noted, not copied into the log."""
+    if not fmt:
+        return None
+    parts = [
+        f"{fmt.get('template', 'classic')} layout",
+        f"{fmt.get('paper', 'a4').upper()} paper",
+        fmt.get("accent", ""),
+    ]
+    parts += [f"{k} set" for k in ("logo", "signature") if fmt.get(k)]
+    hidden = [k.removeprefix("show_").replace("_", " ") for k, v in fmt.items() if k.startswith("show_") and v is False]
+    if hidden:
+        parts.append("hides " + ", ".join(hidden))
+    return "; ".join(p for p in parts if p)
+
+
 def _line(line) -> str:
     text = f"{line.name}: {line.qty:g} {line.unit or ''} × ₹{line.rate:g}".replace("  ", " ")
     if line.discount_pct:
@@ -104,7 +120,7 @@ def snapshot(obj) -> dict:
                 "terms",
                 "lock_date",
             ],
-        )
+        ) | {"invoice_format": _format_summary(obj.invoice_format)}
     if isinstance(obj, Membership):
         return {"name": obj.user.name, "email": obj.user.email, "role": obj.role}
     raise TypeError(f"No audit snapshot for {type(obj).__name__}")

@@ -6,7 +6,7 @@ from sqlalchemy.orm import Session
 
 from app.core.errors import Forbidden
 from app.db.models import Business
-from app.routers.business.schemas import BusinessIn
+from app.routers.business.schemas import BusinessIn, InvoiceFormat
 from app.shared.audit import record, snapshot
 from app.shared.permissions import CAN_LOCK, WRITE, require
 
@@ -26,5 +26,14 @@ def set_lock(db: Session, business: Business, lock_date: date | None) -> Busines
         raise Forbidden("Only the owner or the CA can lock or unlock the books")
     before = snapshot(business)
     business.lock_date = lock_date
+    record(db, business, "update", business, before)
+    return business
+
+
+def update_invoice_format(db: Session, business: Business, fmt: InvoiceFormat) -> Business:
+    """Saved on its own (not with the other settings), so saving one form never resets the other."""
+    require(business, "settings", WRITE)
+    before = snapshot(business)
+    business.invoice_format = fmt.model_dump()
     record(db, business, "update", business, before)
     return business

@@ -12,6 +12,7 @@ import { computeLine, computeTotals, GST_RATES } from "../lib/gst";
 import { STATES } from "../lib/states";
 import type { Invoice, InvoiceSummary, InvoiceType, Item, Party, PaymentMode } from "../lib/types";
 import { DOC } from "./InvoiceList";
+import { usePageAction } from "../lib/shortcuts";
 
 interface FormLine {
   key: number;
@@ -141,6 +142,9 @@ export default function InvoiceForm({ type: typeProp }: { type?: InvoiceType }) 
       setLines((ls) => ls.map((l) => (l.key === key ? { ...l, name, item_id: l.item_id && items.find((i) => i.id === l.item_id)?.name === name ? l.item_id : null } : l)));
     }
   };
+
+  // Ctrl+A accepts the voucher, as in Tally (Ctrl+S works too).
+  usePageAction("save", () => { if (!saving) save(); });
 
   const save = async () => {
     setError(null);

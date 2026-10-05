@@ -30,6 +30,7 @@ const PartyDetail = lazy(() => import("./pages/PartyDetail"));
 const Payments = lazy(() => import("./pages/Payments"));
 const Reports = lazy(() => import("./pages/Reports"));
 const SettingsPage = lazy(() => import("./pages/Settings"));
+const InvoiceFormatPage = lazy(() => import("./pages/InvoiceFormat"));
 
 /** Pages a role can't use show a clear message rather than a page of failed requests. */
 function RequireArea({ area, children }: { area: Area; children: ReactNode }) {
@@ -102,6 +103,7 @@ export default function App() {
         <Route path="clients" element={<RequireCa><Clients /></RequireCa>} />
         <Route path="audit" element={<RequireArea area="audit"><AuditLog /></RequireArea>} />
         <Route path="settings" element={<SettingsPage />} />
+        <Route path="settings/invoice-format" element={<InvoiceFormatPage />} />
         <Route path="team" element={<RequireArea area="team"><Team /></RequireArea>} />
       </Route>
       <Route path="*" element={<Navigate to="/" replace />} />

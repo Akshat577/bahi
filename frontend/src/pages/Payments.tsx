@@ -1,6 +1,6 @@
 import { Plus, Search, Trash2, Wallet } from "lucide-react";
-import { useState } from "react";
-import { Link } from "react-router-dom";
+import { useEffect, useState } from "react";
+import { Link, useSearchParams } from "react-router-dom";
 import { BulkPanel, RowCheck, useBulk, useSelection } from "../components/bulk";
 import PaymentModal from "../components/PaymentModal";
 import { Button, Card, cx, Empty, ErrorNote, Input, PageHeader, Spinner, StatCard, Table } from "../components/ui";
@@ -10,12 +10,24 @@ import { matchesSearch } from "../lib/search";
 import { fmtDate, inr } from "../lib/format";
 import { useFetch } from "../lib/hooks";
 import type { Party, Payment } from "../lib/types";
+import { usePageAction } from "../lib/shortcuts";
 
 export default function Payments() {
   const [direction, setDirection] = useState<"in" | "out">("in");
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
   const [adding, setAdding] = useState(false);
+  const [params, setParams] = useSearchParams();
+  usePageAction("create", () => setAdding(true));
+  // F6 (receipt) and F5 (payment) arrive here with ?new=in or ?new=out.
+  useEffect(() => {
+    const dir = params.get("new");
+    if (dir === "in" || dir === "out") {
+      setDirection(dir);
+      setAdding(true);
+      setParams({}, { replace: true });
+    }
+  }, [params, setParams]);
   const [error, setError] = useState<string | null>(null);
   const [q, setQ] = useState("");
   const { data, error: loadError, loading, reload } = useFetch(

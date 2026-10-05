@@ -29,6 +29,29 @@ export interface Business {
   next_debit_note_no: number;
   lock_date: string | null;
   next_purchase_no: number;
+  invoice_format: InvoiceFormat;
+}
+
+/** How invoices print. Saved per business; see InvoiceFormat in backend/app/routers/business/schemas.py. */
+export interface InvoiceFormat {
+  template: "classic" | "modern" | "compact" | "thermal";
+  paper: "a4" | "a5" | "thermal80";
+  accent: string;
+  title: string;
+  estimate_title: string;
+  logo: string | null;
+  signature: string | null;
+  upi_id: string | null;
+  footer: string | null;
+  copies: 1 | 2 | 3;
+  show_hsn: boolean;
+  show_tax_summary: boolean;
+  show_amount_in_words: boolean;
+  show_bank_details: boolean;
+  show_terms: boolean;
+  show_signature: boolean;
+  show_payment_status: boolean;
+  show_upi_qr: boolean;
 }
 
 export interface Party {

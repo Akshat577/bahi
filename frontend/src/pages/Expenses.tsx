@@ -10,6 +10,7 @@ import { matchesSearch } from "../lib/search";
 import { fmtDate, inr, isoDate, monthStart } from "../lib/format";
 import { useFetch } from "../lib/hooks";
 import type { Account, Expense, PaymentMode } from "../lib/types";
+import { usePageAction } from "../lib/shortcuts";
 
 function ExpenseModal({ open, onClose, onSaved, expense, categories }: { open: boolean; onClose: () => void; onSaved: () => void; expense: Expense | null; categories: string[] }) {
   const [form, setForm] = useState({ category: "", date: isoDate(), amount: "", mode: "cash" as PaymentMode, account_id: "", notes: "" });
@@ -67,6 +68,7 @@ export default function Expenses() {
   const [from, setFrom] = useState(monthStart());
   const [to, setTo] = useState(isoDate());
   const [editing, setEditing] = useState<Expense | null | undefined>(undefined);
+  usePageAction("create", () => setEditing(null));
   const [error, setError] = useState<string | null>(null);
   const [q, setQ] = useState("");
   const { data, error: loadError, loading, reload } = useFetch(() => api<Expense[]>("/expenses", { query: { date_from: from, date_to: to } }), [from, to]);

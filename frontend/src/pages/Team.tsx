@@ -3,6 +3,7 @@ import { useState } from "react";
 import { Button, Card, Empty, ErrorNote, Field, Input, Modal, PageHeader, Select, Spinner, Table } from "../components/ui";
 import { api } from "../lib/api";
 import { useFetch } from "../lib/hooks";
+import { usePageAction } from "../lib/shortcuts";
 
 interface Member { id: number; user_id: number; name: string; email: string; role: string; role_label: string; is_you: boolean }
 
@@ -85,6 +86,7 @@ function AddMember({ open, onClose, onAdded }: { open: boolean; onClose: () => v
 
 export default function Team() {
   const [adding, setAdding] = useState(false);
+  usePageAction("create", () => setAdding(true));
   const [error, setError] = useState<string | null>(null);
   const { data, error: loadError, loading, reload } = useFetch(() => api<Member[]>("/team"));
 

@@ -1,5 +1,5 @@
 import { BookOpen, Landmark, Pencil, Plus, Trash2 } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import AccountModal, { TYPE_LABEL } from "../components/AccountModal";
 import JournalModal from "../components/JournalModal";
@@ -8,6 +8,7 @@ import { api } from "../lib/api";
 import { drcr, fmtDate, inr } from "../lib/format";
 import { useFetch } from "../lib/hooks";
 import type { Account, AccountType, JournalEntry, Party } from "../lib/types";
+import { usePageAction } from "../lib/shortcuts";
 
 const TYPES: AccountType[] = ["asset", "liability", "equity", "income", "expense"];
 
@@ -19,6 +20,7 @@ function KindTag({ a }: { a: Account }) {
 
 function ChartOfAccounts({ accounts, reload }: { accounts: Account[]; reload: () => void }) {
   const [editing, setEditing] = useState<Account | null | undefined>(undefined);
+  usePageAction("create", () => setEditing(null));
   const [error, setError] = useState<string | null>(null);
 
   const remove = async (a: Account) => {
@@ -84,6 +86,15 @@ function JournalVouchers({ accounts }: { accounts: Account[] }) {
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
   const [editing, setEditing] = useState<JournalEntry | null | undefined>(undefined);
+  const [params, setParams] = useSearchParams();
+  usePageAction("create", () => setEditing(null));
+  // F7 (journal) and F4 (contra) arrive here with ?new=1.
+  useEffect(() => {
+    if (params.get("new")) {
+      setEditing(null);
+      setParams({ tab: "journal" }, { replace: true });
+    }
+  }, [params, setParams]);
   const [error, setError] = useState<string | null>(null);
   const { data, error: loadError, loading, reload } = useFetch(() => api<JournalEntry[]>("/journals", { query: { date_from: from, date_to: to } }), [from, to]);
   const parties = useFetch(() => api<Party[]>("/parties"));

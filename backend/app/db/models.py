@@ -52,6 +52,8 @@ class Business(Base):
     next_debit_note_no: Mapped[int] = mapped_column(default=1)
     bank_details: Mapped[str | None] = mapped_column(Text)
     terms: Mapped[str | None] = mapped_column(Text)
+    # How invoices are printed: layout, colour, logo, what to show. See routers/business/schemas.py InvoiceFormat.
+    invoice_format: Mapped[dict | None] = mapped_column(JSON, default=None)
     # Nothing dated on or before this day can be created, changed or deleted.
     lock_date: Mapped[date | None]
 

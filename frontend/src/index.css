@@ -41,3 +41,9 @@
     padding: 0 !important;
   }
 }
+
+/* Keep the accent colour and logo backgrounds when printing (browsers drop backgrounds by default). */
+.invoice-doc {
+  -webkit-print-color-adjust: exact;
+  print-color-adjust: exact;
+}

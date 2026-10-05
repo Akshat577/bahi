@@ -1,6 +1,6 @@
-import { CheckCircle2, KeyRound, Lock } from "lucide-react";
+import { CheckCircle2, KeyRound, Lock, Palette } from "lucide-react";
 import { useEffect, useState } from "react";
-import { useSearchParams } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { Button, Card, ErrorNote, Field, Input, PageHeader, Select, Textarea } from "../components/ui";
 import { api, setToken } from "../lib/api";
 import { useAuth } from "../lib/auth";
@@ -106,7 +106,10 @@ export default function SettingsPage() {
         </Card>
 
         <Card className="grid gap-4 p-5 sm:grid-cols-2">
-          <h2 className="font-semibold text-slate-900 sm:col-span-2">Printed on invoices</h2>
+          <div className="flex flex-wrap items-center justify-between gap-2 sm:col-span-2">
+            <h2 className="font-semibold text-slate-900">Printed on invoices</h2>
+            <Link to="/app/settings/invoice-format" className="inline-flex items-center gap-1 text-sm font-medium text-brand-700 hover:underline"><Palette className="size-4" /> Invoice format: layout, logo, colours, UPI QR</Link>
+          </div>
           <Field label="Bank details"><Textarea value={form.bank_details} onChange={set("bank_details")} placeholder={"Bank name\nA/c no.\nIFSC\nUPI ID"} /></Field>
           <Field label="Terms & conditions"><Textarea value={form.terms} onChange={set("terms")} /></Field>
         </Card>

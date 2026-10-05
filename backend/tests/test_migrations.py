@@ -25,7 +25,7 @@ def test_database_from_before_alembic_is_upgraded_and_stamped():
     run_migrations(old)  # a second start changes nothing
     assert "last_reminded_at" in {c["name"] for c in inspect(old).get_columns("parties")}
     with old.connect() as conn:
-        assert conn.execute(text("select version_num from alembic_version")).scalar() == "0004"
+        assert conn.execute(text("select version_num from alembic_version")).scalar() == "0005"
 
 
 def test_upgrades_never_delete_data_on_sqlite():
